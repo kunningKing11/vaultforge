@@ -40,78 +40,6 @@ const prepared: UniswapPreparedStep = {
   max_native_fee: "42000",
 };
 
-describe("Additional swap providers", () => {
-  test("labels Jupiter and preserves its preference across refresh and failures", () => {
-    const direct = {
-      ...quote,
-      id: "jupiter-first",
-      api: { provider: "jupiter" } as NonNullable<UniswapQuote["api"]>,
-    };
-    const refreshed = { ...direct, id: "jupiter-refreshed" };
-    expect(quoteProvider(direct)).toBe("Jupiter");
-    expect(selectComparedQuote([quote, direct], "Jupiter")?.id).toBe("jupiter-first");
-    expect(selectComparedQuote([quote, refreshed], "Jupiter")?.id).toBe("jupiter-refreshed");
-    expect(selectComparedQuote([quote], "Jupiter")?.id).toBe(quote.id);
-    expect(selectComparedQuote([direct, quote], null)?.id).toBe("jupiter-first");
-  });
-  test("labels LI.FI and native Relay quotes and retains their selection", () => {
-    const lifi = {
-      ...quote,
-      id: "lifi",
-      api: { provider: "lifi" } as NonNullable<UniswapQuote["api"]>,
-    };
-    const relay = {
-      ...quote,
-      id: "svm-relay",
-      api: { provider: "relay" } as NonNullable<UniswapQuote["api"]>,
-    };
-    expect(quoteProvider(lifi)).toBe("LI.FI");
-    expect(quoteProvider(relay)).toBe("Relay");
-    expect(selectComparedQuote([relay, lifi], "LI.FI")?.id).toBe("lifi");
-    expect(selectComparedQuote([lifi], "Relay")?.id).toBe("lifi");
-  });
-  test("uses family-specific native asset identifiers", () => {
-    expect(nativeSwapToken("base")).toBe("0x0000000000000000000000000000000000000000");
-    expect(nativeSwapToken("solana")).toBe("11111111111111111111111111111111");
-  });
-});
-
-describe("Swap route selection", () => {
-  const relay = { ...quote, id: "relay", relay: {} as NonNullable<UniswapQuote["relay"]> };
-  test("defaults to the highest ranked output and handles no routes", () => {
-    expect(selectComparedQuote([quote, relay], null)?.id).toBe("quote");
-    expect(selectComparedQuote([relay, quote], null)?.id).toBe("relay");
-    expect(selectComparedQuote([], null)).toBeNull();
-  });
-  test("falls back to the available route when the preferred provider fails", () => {
-    expect(selectComparedQuote([relay], "Uniswap V3")?.id).toBe("relay");
-    expect(selectComparedQuote([quote], "Relay")?.id).toBe("quote");
-  });
-  test("retains an explicitly selected provider across refreshed quote ids", () => {
-    const refreshed = { ...quote, id: "new quote" };
-    expect(selectComparedQuote([relay, refreshed], "Uniswap V3")?.id).toBe("new quote");
-    expect(selectComparedQuote([refreshed, relay], "Relay")?.id).toBe("relay");
-  });
-});
-
-describe("Swap status polling", () => {
-  test("continues finality polling for completed swaps without blocking an active swap", () => {
-    const done = { id: "done", terminal: true, needs_sync: true };
-    const active = { id: "active", terminal: false, needs_sync: true };
-    expect(selectSwapToSync([done], 0)).toBe("done");
-    expect(selectSwapToSync([done, active], 0)).toBe("active");
-    expect(selectSwapToSync([done, active], 1)).toBe("active");
-  });
-  test("rotates background receipts and stops after finality", () => {
-    const first = { id: "first", terminal: true, needs_sync: true };
-    const second = { ...first, id: "second" };
-    expect(selectSwapToSync([first, second], 0)).toBe("first");
-    expect(selectSwapToSync([first, second], 1)).toBe("second");
-    expect(selectSwapToSync([{ ...first, needs_sync: false }], 0)).toBeNull();
-    expect(selectSwapToSync([], 0)).toBeNull();
-  });
-});
-
 describe("Uniswap fee consent", () => {
   test("allows the reviewed step within its exact integer budget", () => {
     expect(canSubmitFromQuote(quote, prepared)).toBe(true);
@@ -147,5 +75,77 @@ describe("Uniswap fee consent", () => {
     for (const fee of ["0", "-1", "invalid", "42001"]) {
       expect(canSubmitFromQuote(quote, { ...prepared, max_native_fee: fee })).toBe(false);
     }
+  });
+});
+
+describe("additional swap providers", () => {
+  test("labels Jupiter and preserves its preference across refresh and failures", () => {
+    const direct = {
+      ...quote,
+      id: "jupiter-first",
+      api: { provider: "jupiter" } as NonNullable<UniswapQuote["api"]>,
+    };
+    const refreshed = { ...direct, id: "jupiter-refreshed" };
+    expect(quoteProvider(direct)).toBe("Jupiter");
+    expect(selectComparedQuote([quote, direct], "Jupiter")?.id).toBe("jupiter-first");
+    expect(selectComparedQuote([quote, refreshed], "Jupiter")?.id).toBe("jupiter-refreshed");
+    expect(selectComparedQuote([quote], "Jupiter")?.id).toBe(quote.id);
+    expect(selectComparedQuote([direct, quote], null)?.id).toBe("jupiter-first");
+  });
+  test("labels LI.FI and native Relay quotes and retains their selection", () => {
+    const lifi = {
+      ...quote,
+      id: "lifi",
+      api: { provider: "lifi" } as NonNullable<UniswapQuote["api"]>,
+    };
+    const relay = {
+      ...quote,
+      id: "svm-relay",
+      api: { provider: "relay" } as NonNullable<UniswapQuote["api"]>,
+    };
+    expect(quoteProvider(lifi)).toBe("LI.FI");
+    expect(quoteProvider(relay)).toBe("Relay");
+    expect(selectComparedQuote([relay, lifi], "LI.FI")?.id).toBe("lifi");
+    expect(selectComparedQuote([lifi], "Relay")?.id).toBe("lifi");
+  });
+  test("uses family-specific native asset identifiers", () => {
+    expect(nativeSwapToken("base")).toBe("0x0000000000000000000000000000000000000000");
+    expect(nativeSwapToken("solana")).toBe("11111111111111111111111111111111");
+  });
+});
+
+describe("swap route selection", () => {
+  const relay = { ...quote, id: "relay", relay: {} as NonNullable<UniswapQuote["relay"]> };
+  test("defaults to the highest ranked output and handles no routes", () => {
+    expect(selectComparedQuote([quote, relay], null)?.id).toBe("quote");
+    expect(selectComparedQuote([relay, quote], null)?.id).toBe("relay");
+    expect(selectComparedQuote([], null)).toBeNull();
+  });
+  test("falls back to the available route when the preferred provider fails", () => {
+    expect(selectComparedQuote([relay], "Uniswap V3")?.id).toBe("relay");
+    expect(selectComparedQuote([quote], "Relay")?.id).toBe("quote");
+  });
+  test("retains an explicitly selected provider across refreshed quote ids", () => {
+    const refreshed = { ...quote, id: "new quote" };
+    expect(selectComparedQuote([relay, refreshed], "Uniswap V3")?.id).toBe("new quote");
+    expect(selectComparedQuote([refreshed, relay], "Relay")?.id).toBe("relay");
+  });
+});
+
+describe("swap status polling", () => {
+  test("continues finality polling for completed swaps without blocking an active swap", () => {
+    const done = { id: "done", terminal: true, needs_sync: true };
+    const active = { id: "active", terminal: false, needs_sync: true };
+    expect(selectSwapToSync([done], 0)).toBe("done");
+    expect(selectSwapToSync([done, active], 0)).toBe("active");
+    expect(selectSwapToSync([done, active], 1)).toBe("active");
+  });
+  test("rotates background receipts and stops after finality", () => {
+    const first = { id: "first", terminal: true, needs_sync: true };
+    const second = { ...first, id: "second" };
+    expect(selectSwapToSync([first, second], 0)).toBe("first");
+    expect(selectSwapToSync([first, second], 1)).toBe("second");
+    expect(selectSwapToSync([{ ...first, needs_sync: false }], 0)).toBeNull();
+    expect(selectSwapToSync([], 0)).toBeNull();
   });
 });

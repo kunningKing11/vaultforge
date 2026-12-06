@@ -14,7 +14,7 @@ const asset: Asset = {
   price_usd: 2000,
   change_24h: 0,
 };
-describe("Swap wallet-currency values", () => {
+describe("swap wallet-currency values", () => {
   test("converts base units using the selected currency and exchange rate", () => {
     expect(swapFiatValue("1000000000000000000", asset, "EUR", 0.8)).toBe(`≈ ${money(1600, "EUR")}`);
     expect(swapFiatValue("1000000000000000", asset, "GBP", 0.75)).toBe(`≈ ${money(1.5, "GBP")}`);

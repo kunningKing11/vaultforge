@@ -27,7 +27,7 @@ function render(value: React.ReactNode) {
     </ThemeProvider>,
   );
 }
-describe("Swap route preview", () => {
+describe("swap route preview", () => {
   test("displays multi-step icons chain badges arrows and reported pool fees", () => {
     const html = render(<SwapRoutePreview route={route} />);
     expect(html).toContain('aria-label="Swap route"');

@@ -157,6 +157,8 @@ Keep simulator-only behavior isolated to test fixtures.
 
 All Bun unit-test commands use `bun test --parallel`, which runs test files in parallel.
 
+Start TypeScript `describe`, `test`, and `it` titles with a lowercase letter for ordinary words. Keep the established capitalization of proper names, acronyms, and code identifiers, such as `Uniswap`, `LI.FI`, and `BIP39`.
+
 When adding tests, keep them alphabetically ordered: Rust test functions by function name within each mirrored test file, and TypeScript test blocks by title within their containing scope. Run `bun run lint:test-order` to check the order or `bun run lint:test-order:fix` to sort them.
 
 Keep dependency names alphabetically ordered within each Cargo dependency table. Run `bun run lint:cargo-order` to check them.

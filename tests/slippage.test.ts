@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { slippageBasisPoints } from "../src/react/slippage";
 
-describe("Slippage percentage", () => {
+describe("slippage percentage", () => {
   test("converts presets and custom decimals into exact basis points", () => {
     for (const [percent, bps] of [
       ["0", 0],

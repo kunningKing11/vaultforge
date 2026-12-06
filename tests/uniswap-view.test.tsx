@@ -311,7 +311,7 @@ describe("Uniswap screen", () => {
   });
 });
 
-describe("Swap stepper", () => {
+describe("swap stepper", () => {
   test("shows details before starting a swap", () => {
     expect(render(controller())).toContain("Step 1 of 4: Details");
   });
@@ -325,7 +325,7 @@ describe("Swap stepper", () => {
   });
 });
 
-describe("Swap route comparison", () => {
+describe("swap route comparison", () => {
   test("offers both providers with highest output labelled and fees separate", () => {
     const value = controller();
     value.quotes = [
