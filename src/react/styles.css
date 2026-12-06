@@ -1,7 +1,8 @@
 :root {
   color-scheme: light dark;
-  --defaultFont-sans: "Ubuntu Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
-  --defaultFont-mono: "Ubuntu Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --defaultFont-sans: "Inter Variable", system-ui, sans-serif;
+  --defaultFont-mono: "IBM Plex Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --wallet-heading-font: "IBM Plex Sans Variable", var(--defaultFont-sans);
 }
 
 *,
