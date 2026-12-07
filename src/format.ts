@@ -26,12 +26,16 @@ export function weiToNumber(wei: string, decimals: number): number {
   return Number(formatWei(wei, decimals, decimals));
 }
 
-export function money(value: number, currency: FiatCurrency) {
-  return new Intl.NumberFormat(undefined, {
+export function moneyFormatOptions(currency: FiatCurrency) {
+  return {
     style: "currency",
     currency,
     maximumFractionDigits: 2,
-  }).format(value);
+  } satisfies Intl.NumberFormatOptions;
+}
+
+export function money(value: number, currency: FiatCurrency) {
+  return new Intl.NumberFormat(undefined, moneyFormatOptions(currency)).format(value);
 }
 
 export function usdToFiat(usdValue: number, usdExchangeRate: number): number {

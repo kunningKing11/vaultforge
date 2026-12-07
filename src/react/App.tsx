@@ -58,6 +58,7 @@ import {
   formatError,
   formatWei,
   money,
+  moneyFormatOptions,
   shortAddress,
   toWei,
   usdToFiat,
@@ -93,6 +94,7 @@ import { updateDownloadSize } from "../update";
 import { appVersion } from "../version";
 import { walletApi } from "../walletApi";
 import { walletPasswordStrength } from "../walletPassword";
+import { AnimatedNumber } from "./AnimatedNumber";
 import { type AssetGroup, assetGroupChains, assetGroups } from "./assetGroups";
 import { type CctpRunner } from "./BridgeView";
 import { CdsSelect } from "./CdsSelect";
@@ -121,6 +123,7 @@ import {
   type WalletState,
 } from "./model";
 import { PasswordInput } from "./PasswordInput";
+import { RelativeTime } from "./RelativeTime";
 import { SelectionIcon } from "./SelectionIcon";
 import { solanaTokenSendDetails } from "./sendReview";
 import { SidebarAddress } from "./SidebarAddress";
@@ -1833,9 +1836,15 @@ function SetupRecovery({
             spellCheck={false}
             value={wizard.recoveryPhrase}
           />
-          <Text color="fgMuted" font="label2" role="status" textAlign="end">
-            {wordCount} {wordCount === 1 ? "word" : "words"}
-          </Text>
+          <Box alignSelf="flex-end">
+            <AnimatedNumber
+              ariaLive="polite"
+              color="fgMuted"
+              font="label2"
+              suffix={wordCount === 1 ? " word" : " words"}
+              value={wordCount}
+            />
+          </Box>
         </VStack>
         <Bip39PassphraseInput updateWizard={updateWizard} wizard={wizard} />
       </VStack>
@@ -2322,13 +2331,24 @@ function DashboardView({
               <Text color="fgMuted" font="label2">
                 Total value
               </Text>
-              <Text font="title1">
-                {money(usdToFiat(totalUsd, wallet.usdExchangeRate), wallet.fiatCurrency)}
-              </Text>
-              <Text color={change >= 0 ? "fgPositive" : "fgNegative"} font="label1">
-                {change >= 0 ? "+" : ""}
-                {change.toFixed(2)}% 24h
-              </Text>
+              <AnimatedNumber
+                font="title1"
+                format={moneyFormatOptions(wallet.fiatCurrency)}
+                key={wallet.fiatCurrency}
+                value={usdToFiat(totalUsd, wallet.usdExchangeRate)}
+              />
+              <AnimatedNumber
+                color={change >= 0 ? "fgPositive" : "fgNegative"}
+                font="label1"
+                format={{
+                  style: "percent",
+                  signDisplay: "always",
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                }}
+                suffix=" 24h"
+                value={change / 100}
+              />
             </VStack>
           </HStack>
           <Switch checked={collapse} onChange={(event) => onCollapse(event.target.checked)}>
@@ -3460,7 +3480,8 @@ function ActivityRow({
         <VStack alignItems="start" gap={0.25}>
           <Text font="label1">{item.title}</Text>
           <Text color={active ? "fgInverse" : "fgMuted"} font="body">
-            {item.subtitle} · {new Date(item.timestamp).toLocaleString()}
+            {item.subtitle} ·{" "}
+            <RelativeTime color={active ? "fgInverse" : "fgMuted"} timestamp={item.timestamp} />
           </Text>
         </VStack>
         <VStack alignItems="end" className="activity-row-amount" gap={0.25}>
