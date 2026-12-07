@@ -64,7 +64,11 @@ import {
   weiToNumber,
 } from "../format";
 import { networkById, networkDisplayName, networks } from "../networks";
-import { hasValidRecoveryPhraseWordCount, sanitizeRecoveryPhraseInput } from "../recoveryPhrase";
+import {
+  hasValidRecoveryPhraseWordCount,
+  recoveryPhraseWordCount,
+  sanitizeRecoveryPhraseInput,
+} from "../recoveryPhrase";
 import {
   installScrollbarBehavior,
   syncHorizontalScrollbars,
@@ -1807,26 +1811,32 @@ function SetupRecovery({
   wizard: AppState["onboarding"];
 }) {
   if (wizard.flow === "import") {
+    const wordCount = recoveryPhraseWordCount(wizard.recoveryPhrase);
     return (
       <VStack gap={2}>
         <Text color="fgMuted" font="body">
           Enter recovery phrase exactly as backed up.
         </Text>
-        <NativeTextArea
-          accessibilityLabel="Recovery phrase"
-          autoCapitalize="none"
-          autoComplete="off"
-          className="native-textarea"
-          onChange={(event) =>
-            updateWizard((current) => ({
-              ...current,
-              recoveryPhrase: sanitizeRecoveryPhraseInput(event.target.value),
-            }))
-          }
-          placeholder="12, 15, 18, 21, or 24 word phrase"
-          spellCheck={false}
-          value={wizard.recoveryPhrase}
-        />
+        <VStack gap={0.5}>
+          <NativeTextArea
+            accessibilityLabel="Recovery phrase"
+            autoCapitalize="none"
+            autoComplete="off"
+            className="native-textarea"
+            onChange={(event) =>
+              updateWizard((current) => ({
+                ...current,
+                recoveryPhrase: sanitizeRecoveryPhraseInput(event.target.value),
+              }))
+            }
+            placeholder="12, 15, 18, 21, or 24 word phrase"
+            spellCheck={false}
+            value={wizard.recoveryPhrase}
+          />
+          <Text color="fgMuted" font="label2" role="status" textAlign="end">
+            {wordCount} {wordCount === 1 ? "word" : "words"}
+          </Text>
+        </VStack>
         <Bip39PassphraseInput updateWizard={updateWizard} wizard={wizard} />
       </VStack>
     );

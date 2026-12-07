@@ -9,8 +9,11 @@ export function sanitizeRecoveryPhraseInput(value: string): string {
     .replace(/^ /, "");
 }
 
-export function hasValidRecoveryPhraseWordCount(mnemonic: string): boolean {
+export function recoveryPhraseWordCount(mnemonic: string): number {
   const normalized = mnemonic.trim();
-  const wordCount = normalized === "" ? 0 : normalized.split(/\s+/).length;
-  return BIP39_WORD_COUNTS.has(wordCount);
+  return normalized === "" ? 0 : normalized.split(/\s+/).length;
+}
+
+export function hasValidRecoveryPhraseWordCount(mnemonic: string): boolean {
+  return BIP39_WORD_COUNTS.has(recoveryPhraseWordCount(mnemonic));
 }
