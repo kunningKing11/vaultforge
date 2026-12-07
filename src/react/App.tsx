@@ -16,6 +16,7 @@ import { Sidebar, SidebarItem } from "@coinbase/cds-web/navigation";
 import { Modal, PopoverPanel, PortalProvider, Tooltip } from "@coinbase/cds-web/overlays";
 import { useToast } from "@coinbase/cds-web/overlays/useToast";
 import { Pagination } from "@coinbase/cds-web/pagination";
+import { Stepper, type StepperLabelProps } from "@coinbase/cds-web/stepper";
 import { MediaQueryProvider, ThemeProvider } from "@coinbase/cds-web/system";
 import { Text } from "@coinbase/cds-web/typography";
 import { ProgressBar } from "@coinbase/cds-web/visualizations";
@@ -42,6 +43,8 @@ import copyIcon from "../assets/icons/copy.svg" with { type: "text" };
 import dashboardIcon from "../assets/icons/dashboard.svg" with { type: "text" };
 import downloadIcon from "../assets/icons/download.svg" with { type: "text" };
 import lockIcon from "../assets/icons/lock.svg" with { type: "text" };
+import darkModeIcon from "../assets/icons/material-symbols/dark_mode.svg" with { type: "text" };
+import lightModeIcon from "../assets/icons/material-symbols/light_mode.svg" with { type: "text" };
 import receiveIcon from "../assets/icons/receive.svg" with { type: "text" };
 import refreshIcon from "../assets/icons/refresh.svg" with { type: "text" };
 import sendUpIcon from "../assets/icons/send-up.svg" with { type: "text" };
@@ -797,9 +800,6 @@ function WalletApplication({
         />
       )}
       <DeleteWalletDialog setState={setState} state={state} />
-      <Text as="span" className="version" color="fgMuted" font="caption">
-        VaultForge v{appVersion}
-      </Text>
       <PageScrollbar />
     </Box>
   );
@@ -1165,12 +1165,9 @@ function OnboardingView({
   return (
     <Box className="onboarding">
       <VStack alignSelf="center" className="onboarding-intro" gap={4} padding={4}>
-        <HStack alignItems="center" className="onboarding-brand" gap={2}>
-          <LegacyIcon size="l" svg={walletIcon} />
-          <Text as="h1" className="onboarding-brand-title" font="display2">
-            VaultForge
-          </Text>
-        </HStack>
+        <Text as="h1" className="onboarding-brand-title" font="display2">
+          VaultForge
+        </Text>
         <Text as="p" color="fgMuted" font="title2">
           Local-first, multichain self-custody wallet.
         </Text>
@@ -1679,40 +1676,51 @@ function setupTitle(step: number, flow: "create" | "import") {
   return titles[step] ?? "Wallet setup";
 }
 
+const setupSteps = ["Flow", "Identity", "Seed", "Settings", "Confirm"].map((label, index) => ({
+  id: String(index + 1),
+  label,
+  accessibilityLabel: `Step ${index + 1}: ${label}`,
+}));
+
 function SetupProgress({ step }: { step: number }) {
   return (
-    <HStack className="setup-progress" gap={0.5} width="100%">
-      {["Flow", "Identity", "Seed", "Settings", "Confirm"].map((label, index) => (
-        <HStack
-          alignItems="center"
-          flexBasis="0%"
-          flexGrow={1}
-          gap={0.5}
-          justifyContent="center"
-          key={label}
-          minWidth="0"
-        >
-          <Box
-            alignItems="center"
-            background={step === index + 1 ? "bgPrimary" : "bgSecondary"}
-            borderRadius={400}
-            color={step === index + 1 ? "fgInverse" : "fgMuted"}
-            display="flex"
-            height="28px"
-            justifyContent="center"
-            width="28px"
-          >
-            <Text font="label2">{index + 1}</Text>
-          </Box>
-          <Text
-            className="setup-progress-label"
-            color={step === index + 1 ? "fg" : "fgMuted"}
-            font="label2"
-          >
-            {label}
-          </Text>
-        </HStack>
-      ))}
+    <Stepper
+      accessibilityLabel="Wallet setup progress"
+      activeStepId={String(step)}
+      direction="horizontal"
+      gap={0.5}
+      StepperHeaderComponent={null}
+      StepperLabelComponent={SetupStepLabel}
+      StepperProgressComponent={null}
+      steps={setupSteps}
+    />
+  );
+}
+
+function SetupStepLabel({ active, step, visited }: StepperLabelProps) {
+  return (
+    <HStack alignItems="center" aria-hidden="true" gap={1} justifyContent="center">
+      <Box
+        alignItems="center"
+        background={active ? "bgPrimaryWash" : "bgSecondary"}
+        borderRadius={400}
+        display="flex"
+        flexShrink={0}
+        height="28px"
+        justifyContent="center"
+        width="28px"
+      >
+        <Text color={active ? "fgPrimary" : visited ? "fg" : "fgMuted"} font="label2">
+          {step.id}
+        </Text>
+      </Box>
+      <Text
+        className="setup-progress-label"
+        color={active || visited ? "fg" : "fgMuted"}
+        font="label2"
+      >
+        {step.label}
+      </Text>
     </HStack>
   );
 }
@@ -2077,12 +2085,15 @@ function ColorSchemeToggle({
   setColorScheme: (scheme: ColorScheme) => void;
 }) {
   return (
-    <Switch
-      checked={colorScheme === "dark"}
-      onChange={(event) => setColorScheme(event.target.checked ? "dark" : "light")}
-    >
-      Dark mode
-    </Switch>
+    <HStack alignItems="center" color="fg" gap={0.5}>
+      <LegacyIcon size="s" svg={lightModeIcon} />
+      <Switch
+        aria-label="Dark mode"
+        checked={colorScheme === "dark"}
+        onChange={(event) => setColorScheme(event.target.checked ? "dark" : "light")}
+      />
+      <LegacyIcon size="s" svg={darkModeIcon} />
+    </HStack>
   );
 }
 
@@ -3058,14 +3069,17 @@ function SettingsView({
   };
   return (
     <ContentCard background="bgElevation1" borderRadius={400} gap={3} maxWidth="760px" padding={4}>
-      <VStack gap={1}>
-        <Text color="fgMuted" font="label2">
-          Preferences
-        </Text>
-        <Text as="h2" font="title1">
-          Wallet settings
-        </Text>
-      </VStack>
+      <HStack alignItems="flex-start" gap={1} justifyContent="space-between">
+        <VStack gap={1}>
+          <Text color="fgMuted" font="label2">
+            Preferences
+          </Text>
+          <Text as="h2" font="title1">
+            Wallet settings
+          </Text>
+        </VStack>
+        <ColorSchemeToggle colorScheme={colorScheme} setColorScheme={setColorScheme} />
+      </HStack>
       <form onSubmit={(event) => void submit(event)}>
         <VStack gap={3}>
           <TextInput
@@ -3111,7 +3125,6 @@ function SettingsView({
           >
             Group assets across chains
           </Switch>
-          <ColorSchemeToggle colorScheme={colorScheme} setColorScheme={setColorScheme} />
           <Button disabled={!hideBelowValid} loading={busy} type="submit">
             Save settings
           </Button>
@@ -3128,7 +3141,7 @@ function SettingsView({
           <VStack gap={0.5}>
             <Text font="label1">Application updates</Text>
             <Text color="fgMuted" font="body">
-              Check GitHub Releases for newer VaultForge version.
+              Installed version: v{appVersion}
             </Text>
           </VStack>
           <Button
@@ -3193,9 +3206,11 @@ function DeleteWalletDialog({
         visible
       >
         <VStack alignItems="center" gap={2}>
-          <Text color="fgNegative" font="label2">
-            {deleting ? "Deletion in progress" : "Deletion pending"}
-          </Text>
+          {deleting && (
+            <Text color="fgNegative" font="label2">
+              Deletion in progress
+            </Text>
+          )}
           <Text as="h2" font="title1">
             {deleting ? "Deleting..." : "Deleting wallet files in"}
           </Text>

@@ -193,6 +193,10 @@ textarea {
   max-width: 560px;
 }
 
+.onboarding-brand-title {
+  font-weight: var(--fontWeight-title1);
+}
+
 .native-textarea {
   width: 100%;
   min-height: 120px;
@@ -450,13 +454,6 @@ textarea {
   display: none;
 }
 
-.version {
-  position: fixed;
-  right: var(--space-2);
-  bottom: var(--space-1);
-  pointer-events: none;
-}
-
 .mobile-nav {
   display: none;
 }
@@ -545,10 +542,6 @@ textarea {
     display: none;
   }
 
-  .version {
-    display: none;
-  }
-
   .onboarding {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
@@ -580,15 +573,6 @@ textarea {
   .assets-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  .setup-progress {
-    justify-content: space-between;
-    overflow: visible;
-  }
-
-  .setup-progress-label {
-    display: none;
-  }
 }
 
 @media (max-width: 360px) {
@@ -612,11 +596,6 @@ textarea {
 
   .onboarding-intro {
     padding: var(--space-2);
-  }
-
-  .onboarding-brand > img {
-    width: 48px;
-    height: 48px;
   }
 
   .onboarding-brand-title {
