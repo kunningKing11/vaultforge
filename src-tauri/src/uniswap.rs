@@ -533,6 +533,7 @@ pub(crate) fn swap_activity(operation: &Operation) -> Result<Activity, String> {
         _ => "Swap ready",
     };
     Ok(Activity {
+        event_details: Vec::new(),
         asset: Some(operation.source_asset.clone()),
         counter_asset: Some(operation.destination_asset.clone()),
         id: operation.id.clone(),

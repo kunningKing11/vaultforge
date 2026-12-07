@@ -887,6 +887,7 @@ pub(crate) fn operation_activity(operation: &Operation) -> Result<Activity, Stri
         .map(|attempt| short_address(&attempt.tx_hash))
         .unwrap_or_else(|| operation.destination_asset.network.clone());
     Ok(Activity {
+        event_details: Vec::new(),
         asset: Some(operation.source_asset.clone()),
         counter_asset: Some(operation.destination_asset.clone()),
         id: operation.id.clone(),
@@ -931,6 +932,7 @@ fn send_operation_activity(operation: &Operation) -> Activity {
         _ => format!("Sent to {}", short_address(&operation.recipient)),
     };
     Activity {
+        event_details: Vec::new(),
         asset: Some(operation.source_asset.clone()),
         counter_asset: None,
         id: operation.id.clone(),

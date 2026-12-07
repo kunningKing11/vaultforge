@@ -580,20 +580,6 @@ textarea {
     flex-basis: 100%;
   }
 
-  .activity-row {
-    padding-inline: var(--space-1);
-  }
-
-  .activity-row-content {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-1);
-  }
-
-  .activity-row-amount {
-    align-items: flex-start;
-  }
-
   .onboarding-intro {
     padding: var(--space-2);
   }

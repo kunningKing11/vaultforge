@@ -1,6 +1,7 @@
 import type { ThemeVars } from "@coinbase/cds-common/core/theme";
 import { Button } from "@coinbase/cds-web/buttons";
 import { ContentCard } from "@coinbase/cds-web/cards/ContentCard";
+import { ListCell } from "@coinbase/cds-web/cells/ListCell";
 import {
   Checkbox,
   type CheckboxProps,
@@ -10,7 +11,7 @@ import {
   TextInput,
 } from "@coinbase/cds-web/controls";
 import { useMediaQuery } from "@coinbase/cds-web/hooks/useMediaQuery";
-import { Icon } from "@coinbase/cds-web/icons/Icon";
+import { Icon, type IconProps } from "@coinbase/cds-web/icons/Icon";
 import { Box, Grid, HStack, VStack } from "@coinbase/cds-web/layout";
 import { Sidebar, SidebarItem } from "@coinbase/cds-web/navigation";
 import { Modal, PopoverPanel, PortalProvider, Tooltip } from "@coinbase/cds-web/overlays";
@@ -3452,6 +3453,21 @@ function AssetCard({
   );
 }
 
+const activityIcons = new Map<string, IconProps["name"]>([
+  ["cctp", "sendReceive"],
+  ["import", "wallet"],
+  ["receive", "arrowDown"],
+  ["send", "arrowUp"],
+  ["swap", "sendReceive"],
+  ["system", "wallet"],
+  ["wallet_created", "wallet"],
+  ["wallet_imported", "wallet"],
+]);
+
+function isTransactionActivity(item: Activity): boolean {
+  return ["send", "receive", "swap", "cctp"].includes(item.kind);
+}
+
 function ActivityRow({
   active = false,
   item,
@@ -3461,37 +3477,47 @@ function ActivityRow({
   item: Activity;
   onClick?: () => void;
 }) {
+  const transaction = isTransactionActivity(item);
+
   return (
-    <Button
-      block
-      borderRadius={300}
-      className="activity-row"
+    <ListCell
+      background="bgPrimaryWash"
+      borderRadius={200}
+      descriptionNode={<RelativeTime timestamp={item.timestamp} />}
+      disableSelectionAccessory
+      end={
+        transaction && (
+          <VStack alignItems="end" gap={0.25}>
+            {item.amount && (
+              <Text font="label2" mono>
+                {item.amount}
+              </Text>
+            )}
+            {item.status && (
+              <Text color="fgMuted" font="label2">
+                {item.status}
+              </Text>
+            )}
+          </VStack>
+        )
+      }
+      innerSpacing={{ paddingX: 2, paddingY: 1.5 }}
+      media={
+        <Box background="bgSecondary" borderRadius={200} padding={1}>
+          <Icon
+            active={active}
+            aria-hidden="true"
+            color={transaction ? "fgPrimary" : "fg"}
+            name={activityIcons.get(item.kind) ?? "activity"}
+            size="m"
+          />
+        </Box>
+      }
       onClick={onClick}
-      transparent={!active}
-      variant={active ? "primary" : "secondary"}
-    >
-      <HStack
-        alignItems="center"
-        className="activity-row-content"
-        flexWrap="wrap"
-        justifyContent="space-between"
-        width="100%"
-      >
-        <VStack alignItems="start" gap={0.25}>
-          <Text font="label1">{item.title}</Text>
-          <Text color={active ? "fgInverse" : "fgMuted"} font="body">
-            {item.subtitle} ·{" "}
-            <RelativeTime color={active ? "fgInverse" : "fgMuted"} timestamp={item.timestamp} />
-          </Text>
-        </VStack>
-        <VStack alignItems="end" className="activity-row-amount" gap={0.25}>
-          <Text mono>{item.amount ?? ""}</Text>
-          <Text color={active ? "fgInverse" : "fgPrimary"} font="label2">
-            {item.status}
-          </Text>
-        </VStack>
-      </HStack>
-    </Button>
+      selected={active}
+      spacingVariant="condensed"
+      title={item.title}
+    />
   );
 }
 
@@ -3506,13 +3532,15 @@ function ActivityDetails({
     return (
       <EmptyState body="Select an activity to inspect details." title="No activity selected" />
     );
-  const details = [
-    ["Status", item.status],
-    ["Amount", item.amount ?? "N/A"],
-    ["Fee", item.fee ?? "N/A"],
-    ["Network", networkDisplayName(item.network ?? "N/A")],
-    ["Timestamp", new Date(item.timestamp).toLocaleString()],
-  ];
+  const transaction = isTransactionActivity(item);
+  const details = transaction
+    ? [
+        { label: "Status", value: item.status },
+        { label: "Amount", value: item.amount },
+        { label: "Fee", value: item.fee },
+        { label: "Network", value: item.network && networkDisplayName(item.network) },
+      ]
+    : (item.event_details ?? []);
   const sourceNetwork =
     item.kind === "cctp"
       ? (item.asset?.network ?? "")
@@ -3542,32 +3570,46 @@ function ActivityDetails({
       <Text as="h2" font="title2">
         {item.title}
       </Text>
-      {details.map(([label, value]) => (
-        <Detail key={label} label={label} value={value} />
-      ))}
-      {copyableDetails.map(({ label, value, explorer }) =>
-        value ? (
-          <Detail
-            copyText={copyText}
-            key={label}
-            label={label}
-            mono
-            value={value}
-            explorer={explorer}
-          />
-        ) : null,
+      {item.subtitle && (
+        <Text color="fgMuted" font="body">
+          {item.subtitle}
+        </Text>
       )}
+      <VStack borderedTop gap={2} paddingTop={2}>
+        <Detail boxed={false} label="Timestamp" value={new Date(item.timestamp).toLocaleString()} />
+        {details.map(({ label, value }, index) =>
+          value ? (
+            <Detail boxed={false} key={`${label}:${index}`} label={label} value={value} />
+          ) : null,
+        )}
+        {transaction &&
+          copyableDetails.map(({ label, value, explorer }) =>
+            value ? (
+              <Detail
+                boxed={false}
+                copyText={copyText}
+                key={label}
+                label={label}
+                mono
+                value={value}
+                explorer={explorer}
+              />
+            ) : null,
+          )}
+      </VStack>
     </ContentCard>
   );
 }
 
 function Detail({
+  boxed = true,
   copyText,
   explorer,
   label,
   mono = false,
   value,
 }: {
+  boxed?: boolean;
   copyText?: (value: string, message: string) => Promise<void>;
   explorer?: { network: string; type: "tx" | "address" };
   label: string;
@@ -3575,7 +3617,7 @@ function Detail({
   value: string;
 }) {
   return (
-    <Box background="bgSecondary" borderRadius={200} padding={2}>
+    <Box background={boxed ? "bgSecondary" : undefined} borderRadius={200} padding={boxed ? 2 : 0}>
       <HStack alignItems="start" gap={1} justifyContent="space-between">
         <VStack gap={0.5} minWidth="0">
           <Text color="fgMuted" font="label2">

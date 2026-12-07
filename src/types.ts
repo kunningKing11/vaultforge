@@ -32,6 +32,7 @@ export type Asset = AssetIdentity & {
 };
 
 export type Activity = {
+  event_details?: { label: string; value: string }[];
   asset?: AssetIdentity | null;
   counter_asset?: AssetIdentity | null;
   id: string;

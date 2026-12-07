@@ -150,7 +150,15 @@ pub(crate) struct AssetIdentity {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct ActivityEventDetail {
+    pub(crate) label: String,
+    pub(crate) value: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Activity {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) event_details: Vec<ActivityEventDetail>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) asset: Option<AssetIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

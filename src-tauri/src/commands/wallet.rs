@@ -3,14 +3,15 @@ use std::{fs, sync::Mutex};
 use tauri::State;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::activity::{activity, hash_secret};
+use crate::activity::{activity_event, hash_secret};
 use crate::commands::market::refresh_wallet_portfolio;
 use crate::derivation::{
     BitcoinAccount, derive_addresses_from_mnemonic_filtered, generate_mnemonic,
     validate_recovery_phrase_word_count,
 };
 use crate::dto::{
-    FiatCurrency, Wallet, WalletRefreshResult, WalletSession, default_hide_below_usd,
+    ActivityEventDetail, FiatCurrency, Wallet, WalletRefreshResult, WalletSession,
+    default_hide_below_usd,
 };
 use crate::operations::Operation;
 use crate::operations::reconcile_operation;
@@ -185,6 +186,15 @@ pub(crate) async fn create_wallet(
     )
     .await;
 
+    let activity = vec![activity_event(
+        "wallet_created",
+        "Wallet created",
+        "Recovery phrase generated locally",
+        vec![ActivityEventDetail {
+            label: "Recovery phrase length".into(),
+            value: format!("{} words", mnemonic.split_whitespace().count()),
+        }],
+    )];
     let wallet = Wallet {
         name: clean_name(name),
         mnemonic,
@@ -195,12 +205,7 @@ pub(crate) async fn create_wallet(
         fiat_currency,
         usd_exchange_rate: refreshed.usd_exchange_rate,
         assets: refreshed.assets,
-        activity: vec![activity(
-            "system",
-            "Wallet created",
-            "Recovery phrase generated locally",
-            "12 words",
-        )],
+        activity,
         operations: Vec::new(),
         enabled_networks,
         auto_lock_timeout_secs,
@@ -255,6 +260,15 @@ pub(crate) async fn import_wallet(
     )
     .await;
 
+    let activity = vec![activity_event(
+        "wallet_imported",
+        "Wallet imported",
+        "Recovery phrase verified locally",
+        vec![ActivityEventDetail {
+            label: "Recovery phrase length".into(),
+            value: format!("{} words", mnemonic.split_whitespace().count()),
+        }],
+    )];
     let wallet = Wallet {
         name: clean_name(name.unwrap_or_else(|| "Imported Wallet".to_string())),
         mnemonic,
@@ -265,12 +279,7 @@ pub(crate) async fn import_wallet(
         fiat_currency,
         usd_exchange_rate: refreshed.usd_exchange_rate,
         assets: refreshed.assets,
-        activity: vec![activity(
-            "import",
-            "Wallet imported",
-            "Recovery phrase verified locally",
-            "Imported",
-        )],
+        activity,
         operations: Vec::new(),
         enabled_networks,
         auto_lock_timeout_secs,

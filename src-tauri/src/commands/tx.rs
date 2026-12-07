@@ -1073,6 +1073,7 @@ pub(crate) async fn send_transaction(
         wallet.activity.insert(
             0,
             Activity {
+                event_details: Vec::new(),
                 asset: Some(AssetIdentity::new(
                     &signed.network,
                     signed.token_address.as_deref(),

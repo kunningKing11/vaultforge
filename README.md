@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/ff082c14-b698-4070-8c10-5ca884f6a4ed
 - Solana token sends validate live mint/account programs and extensions, prefer the sender’s ATA, and use checked transfers. Token-2022 transfer fees are calculated per source account from the active epoch schedule; the entered amount is the total token debit. Review shows recipient net amount, token fees, SOL fee and account rent separately. Custom transfer hooks, confidential transfers and other unreviewed extensions remain unavailable. Funded Token-2022 send validation is not yet available.
 - XRP Ledger native sends use live account balance, reserve, fee, and sequence data; they support classic addresses, destination tags, and short on-ledger memos
 - Encrypted local wallet storage using the app data directory with AES-GCM
-- Activity details with transaction hashes, signatures, payload hashes, and copy actions
+- Activity history with wallet events and transaction details, including copy actions for transaction hashes, payload hashes, and signatures
 - Ordinary send status updates are saved in encrypted wallet storage and survive reloads
 - Wallet-password confirmation and strength feedback for encrypted wallet setup
 - One-time risk acknowledgment before wallet setup or unlock, with the full MIT License available in-app
