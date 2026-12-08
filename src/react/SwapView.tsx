@@ -1,4 +1,3 @@
-import { Button } from "@coinbase/cds-web/buttons";
 import { HStack, VStack } from "@coinbase/cds-web/layout";
 import { Text } from "@coinbase/cds-web/typography";
 import { useState } from "react";
@@ -12,6 +11,7 @@ import type {
   WalletSession,
 } from "../types";
 import { BridgeView, type CctpRunner } from "./BridgeView";
+import { ShortcutButton } from "./shortcuts";
 import { UniswapView } from "./UniswapView";
 import type { UniswapController } from "./useUniswap";
 
@@ -62,9 +62,14 @@ export function SwapView({
     <VStack gap={3}>
       {(mode === "cctp" || composition) && (
         <HStack alignItems="center" gap={2}>
-          <Button variant="secondary" onClick={backToSwap}>
+          <ShortcutButton
+            shortcut="B"
+            shortcutLabel="Back to swap"
+            variant="secondary"
+            onClick={backToSwap}
+          >
             Back
-          </Button>
+          </ShortcutButton>
           {composition && (
             <Text color="fgMuted" font="label2">
               Step {secondLeg ? 2 : 1} of 2 ·{" "}

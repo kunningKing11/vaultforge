@@ -19,7 +19,11 @@ import { Modal, PopoverPanel, PortalProvider, Tooltip } from "@coinbase/cds-web/
 import { useToast } from "@coinbase/cds-web/overlays/useToast";
 import { Pagination } from "@coinbase/cds-web/pagination";
 import { Stepper, type StepperLabelProps } from "@coinbase/cds-web/stepper";
-import { MediaQueryProvider, ThemeProvider } from "@coinbase/cds-web/system";
+import {
+  ComponentConfigProvider,
+  MediaQueryProvider,
+  ThemeProvider,
+} from "@coinbase/cds-web/system";
 import { Text } from "@coinbase/cds-web/typography";
 import { ProgressBar } from "@coinbase/cds-web/visualizations";
 import { isTauri } from "@tauri-apps/api/core";
@@ -133,9 +137,10 @@ import { RecipientField } from "./RecipientField";
 import { RelativeTime } from "./RelativeTime";
 import { SelectionIcon } from "./SelectionIcon";
 import { solanaTokenSendDetails } from "./sendReview";
+import { ShortcutButton, ShortcutTooltip, useKeyboardShortcuts } from "./shortcuts";
 import { SidebarAddress } from "./SidebarAddress";
 import { SwapView } from "./SwapView";
-import { vaultForgeTheme } from "./theme";
+import { vaultForgeTheme, walletComponentConfig } from "./theme";
 import { type UniswapController, useUniswap } from "./useUniswap";
 import { VersionInformation } from "./VersionInformation";
 
@@ -159,15 +164,16 @@ const NAV_ITEMS: ReadonlyArray<{
   view: View;
   label: string;
   icon: string;
+  shortcut: string;
 }> = [
-  { view: "dashboard", label: "Dashboard", icon: dashboardIcon },
-  { view: "send", label: "Send", icon: sendUpIcon },
-  { view: "receive", label: "Receive", icon: receiveIcon },
-  { view: "swap", label: "Swap", icon: swapIcon },
-  { view: "contacts", label: "Contacts", icon: contactsIcon },
-  { view: "assets", label: "Assets", icon: assetsIcon },
-  { view: "activity", label: "Activity", icon: activityIcon },
-  { view: "settings", label: "Settings", icon: settingsIcon },
+  { view: "dashboard", label: "Dashboard", icon: dashboardIcon, shortcut: "D" },
+  { view: "send", label: "Send", icon: sendUpIcon, shortcut: "S" },
+  { view: "receive", label: "Receive", icon: receiveIcon, shortcut: "R" },
+  { view: "swap", label: "Swap", icon: swapIcon, shortcut: "W" },
+  { view: "contacts", label: "Contacts", icon: contactsIcon, shortcut: "C" },
+  { view: "assets", label: "Assets", icon: assetsIcon, shortcut: "A" },
+  { view: "activity", label: "Activity", icon: activityIcon, shortcut: "H" },
+  { view: "settings", label: "Settings", icon: settingsIcon, shortcut: "T" },
 ];
 
 type ToastTone = "error" | "info" | "success" | "warning";
@@ -180,9 +186,11 @@ export function VaultForgeApp() {
   return (
     <MediaQueryProvider>
       <ThemeProvider activeColorScheme={colorScheme} theme={vaultForgeTheme}>
-        <PortalProvider>
-          <WalletApplication colorScheme={colorScheme} setColorScheme={setColorScheme} />
-        </PortalProvider>
+        <ComponentConfigProvider value={walletComponentConfig}>
+          <PortalProvider>
+            <WalletApplication colorScheme={colorScheme} setColorScheme={setColorScheme} />
+          </PortalProvider>
+        </ComponentConfigProvider>
       </ThemeProvider>
     </MediaQueryProvider>
   );
@@ -195,6 +203,7 @@ function WalletApplication({
   colorScheme: ColorScheme;
   setColorScheme: (scheme: ColorScheme) => void;
 }) {
+  useKeyboardShortcuts();
   const { show: showCdsToast } = useToast();
   const [state, setState] = useState<AppState>(createInitialAppState);
   const [sessionLoaded, setSessionLoaded] = useState(false);
@@ -875,9 +884,14 @@ function FirstRunDisclaimer({ onAccept }: { onAccept: () => void }) {
             license disclaims liability for losses arising from use of the software, including lost
             funds, to the extent permitted by applicable law.
           </Text>
-          <Button onClick={() => setLicenseVisible(true)} variant="secondary">
+          <ShortcutButton
+            shortcut="I"
+            shortcutLabel="View license"
+            onClick={() => setLicenseVisible(true)}
+            variant="secondary"
+          >
             Read MIT License
-          </Button>
+          </ShortcutButton>
         </VStack>
         <Checkbox
           checked={acknowledged}
@@ -885,9 +899,16 @@ function FirstRunDisclaimer({ onAccept }: { onAccept: () => void }) {
         >
           I understand these risks and want to continue.
         </Checkbox>
-        <Button block disabled={!acknowledged} onClick={onAccept} variant="primary">
+        <ShortcutButton
+          shortcut="N"
+          shortcutLabel="Accept risk acknowledgment"
+          block
+          disabled={!acknowledged}
+          onClick={onAccept}
+          variant="primary"
+        >
           Continue
-        </Button>
+        </ShortcutButton>
       </ContentCard>
       <Modal
         accessibilityLabel="MIT License"
@@ -913,9 +934,15 @@ function FirstRunDisclaimer({ onAccept }: { onAccept: () => void }) {
                 ))}
             </VStack>
           </Box>
-          <Button block onClick={() => setLicenseVisible(false)} variant="secondary">
+          <ShortcutButton
+            shortcut="B"
+            shortcutLabel="Close license"
+            block
+            onClick={() => setLicenseVisible(false)}
+            variant="secondary"
+          >
             Close
-          </Button>
+          </ShortcutButton>
         </VStack>
       </Modal>
     </Box>
@@ -1304,9 +1331,15 @@ function LockedView({
               required
               value={walletPassword}
             />
-            <Button block loading={busy} type="submit">
+            <ShortcutButton
+              shortcut="U"
+              shortcutLabel="Unlock wallet"
+              block
+              loading={busy}
+              type="submit"
+            >
               Unlock wallet
-            </Button>
+            </ShortcutButton>
           </VStack>
         </form>
         <Box borderedTop paddingTop={3}>
@@ -1421,31 +1454,39 @@ function WalletShell({
           width="100%"
         >
           {NAV_ITEMS.map((item) => (
-            <SidebarItem
-              active={state.navigation.currentView === item.view}
-              Component={LegacySidebarItemContent}
-              icon="home"
+            <ShortcutTooltip
               key={item.view}
-              onClick={() => selectView(item.view)}
-              title={item.label}
-              tooltipContent={item.label}
-            />
+              label={item.label}
+              placement="right"
+              shortcut={item.shortcut}
+            >
+              <SidebarItem
+                accessibilityLabel={item.label}
+                active={state.navigation.currentView === item.view}
+                Component={LegacySidebarItemContent}
+                icon="home"
+                onClick={() => selectView(item.view)}
+                title={item.label}
+              />
+            </ShortcutTooltip>
           ))}
         </Sidebar>
       </aside>
       <nav aria-label="Wallet sections" className="mobile-nav">
         {NAV_ITEMS.map((item) => (
-          <Button
+          <ShortcutButton
             accessibilityLabel={item.label}
             aria-current={state.navigation.currentView === item.view ? "page" : undefined}
             className="mobile-nav-button"
             key={item.view}
             onClick={() => selectView(item.view)}
+            shortcut={item.shortcut}
+            shortcutLabel={item.label}
             start={<LegacyIcon svg={item.icon} />}
             variant={state.navigation.currentView === item.view ? "primary" : "secondary"}
           >
             <span className="mobile-nav-label">{item.label}</span>
-          </Button>
+          </ShortcutButton>
         ))}
       </nav>
       <main className="main">
@@ -1781,12 +1822,23 @@ function SetupChoice({ onChoose }: { onChoose: (flow: "create" | "import") => vo
       <Text color="fgMuted" font="body">
         Create new wallet or import existing BIP39 recovery phrase.
       </Text>
-      <Button block onClick={() => onChoose("create")}>
+      <ShortcutButton
+        shortcut="N"
+        shortcutLabel="Create wallet"
+        block
+        onClick={() => onChoose("create")}
+      >
         Create new wallet
-      </Button>
-      <Button block onClick={() => onChoose("import")} variant="secondary">
+      </ShortcutButton>
+      <ShortcutButton
+        shortcut="I"
+        shortcutLabel="Import wallet"
+        block
+        onClick={() => onChoose("import")}
+        variant="secondary"
+      >
         Import existing wallet
-      </Button>
+      </ShortcutButton>
     </VStack>
   );
 }
@@ -2129,12 +2181,12 @@ function SetupActions({
 }) {
   return (
     <HStack gap={2}>
-      <Button block onClick={onBack} variant="secondary">
+      <ShortcutButton shortcut="B" shortcutLabel="Back" block onClick={onBack} variant="secondary">
         Back
-      </Button>
-      <Button block onClick={onNext}>
+      </ShortcutButton>
+      <ShortcutButton shortcut="N" shortcutLabel={submitLabel} block onClick={onNext}>
         {submitLabel}
-      </Button>
+      </ShortcutButton>
     </HStack>
   );
 }
@@ -2205,7 +2257,9 @@ function TopBar({
           )}
         </VStack>
         <HStack className="topbar-actions" flexWrap="wrap" gap={1}>
-          <Button
+          <ShortcutButton
+            shortcut="F"
+            shortcutLabel="Refresh portfolio"
             accessibilityLabel="Refresh portfolio"
             borderRadius={isCompact ? 1000 : undefined}
             disabled={state.portfolio.status === "refreshing"}
@@ -2224,8 +2278,10 @@ function TopBar({
             ) : (
               "Refresh"
             )}
-          </Button>
-          <Button
+          </ShortcutButton>
+          <ShortcutButton
+            shortcut="L"
+            shortcutLabel="Lock wallet"
             accessibilityLabel="Lock wallet"
             borderRadius={isCompact ? 1000 : undefined}
             height={isCompact ? "40px" : undefined}
@@ -2243,8 +2299,10 @@ function TopBar({
             ) : (
               "Lock"
             )}
-          </Button>
-          <Button
+          </ShortcutButton>
+          <ShortcutButton
+            shortcut="S"
+            shortcutLabel="Send funds"
             accessibilityLabel="Send funds"
             onClick={() => selectView("send")}
             size="s"
@@ -2252,7 +2310,7 @@ function TopBar({
           >
             <span className="topbar-send-label">Send funds</span>
             <span className="topbar-send-label-short">Send</span>
-          </Button>
+          </ShortcutButton>
         </HStack>
       </HStack>
     </ContentCard>
@@ -2439,9 +2497,15 @@ function DashboardView({
             <Text as="h2" font="title2">
               Recent activity
             </Text>
-            <Button onClick={() => selectView("activity")} size="s" transparent>
+            <ShortcutButton
+              shortcut="H"
+              shortcutLabel="View activity"
+              onClick={() => selectView("activity")}
+              size="s"
+              transparent
+            >
               View all
-            </Button>
+            </ShortcutButton>
           </HStack>
           <VStack gap={1}>
             {wallet.activity.slice(0, 5).map((item) => (
@@ -2467,15 +2531,27 @@ function DashboardView({
         <Text as="h2" font="title2">
           Quick actions
         </Text>
-        <Button block onClick={() => selectView("send")}>
+        <ShortcutButton shortcut="S" shortcutLabel="Send" block onClick={() => selectView("send")}>
           Send
-        </Button>
-        <Button block onClick={() => selectView("receive")} variant="secondary">
+        </ShortcutButton>
+        <ShortcutButton
+          shortcut="R"
+          shortcutLabel="Receive"
+          block
+          onClick={() => selectView("receive")}
+          variant="secondary"
+        >
           Receive
-        </Button>
-        <Button block onClick={() => selectView("swap")} variant="secondary">
+        </ShortcutButton>
+        <ShortcutButton
+          shortcut="W"
+          shortcutLabel="Swap"
+          block
+          onClick={() => selectView("swap")}
+          variant="secondary"
+        >
           Swap
-        </Button>
+        </ShortcutButton>
       </ContentCard>
     </Grid>
   );
@@ -2751,9 +2827,15 @@ function SignedTransactionView({
         <Button loading={busy} onClick={() => void onBroadcast()}>
           Broadcast signed transaction
         </Button>
-        <Button loading={busy} onClick={() => void onCancel()} variant="secondary">
+        <ShortcutButton
+          loading={busy}
+          onClick={() => void onCancel()}
+          shortcut="B"
+          shortcutLabel="Cancel signed transaction"
+          variant="secondary"
+        >
           Edit transaction
-        </Button>
+        </ShortcutButton>
       </HStack>
     </ContentCard>
   );
@@ -2871,7 +2953,9 @@ function ReceiveView({
           )}
         </Box>
         <HStack flexWrap="wrap" gap={1} justifyContent="center">
-          <Button
+          <ShortcutButton
+            shortcut="J"
+            shortcutLabel="Copy SVG"
             disabled={!qrSvg}
             onClick={() => qrSvg && void copyText(qrSvg, "QR SVG copied.")}
             size="s"
@@ -2879,8 +2963,10 @@ function ReceiveView({
             variant="secondary"
           >
             Copy SVG
-          </Button>
-          <Button
+          </ShortcutButton>
+          <ShortcutButton
+            shortcut="G"
+            shortcutLabel="Download SVG"
             disabled={!qrSvg}
             onClick={download}
             size="s"
@@ -2888,7 +2974,7 @@ function ReceiveView({
             variant="secondary"
           >
             Download SVG
-          </Button>
+          </ShortcutButton>
         </HStack>
         <VStack gap={0.5} width="100%">
           <Text font="label1">{network.name} receive payload</Text>
@@ -2899,12 +2985,14 @@ function ReceiveView({
             {address || ""}
           </Text>
         </VStack>
-        <Button
+        <ShortcutButton
+          shortcut="K"
+          shortcutLabel="Copy address"
           disabled={!address}
           onClick={() => void copyText(address, "Receive address copied.")}
         >
           Copy address
-        </Button>
+        </ShortcutButton>
       </VStack>
     </ContentCard>
   );
@@ -2999,9 +3087,15 @@ function AssetsView({
             minPanelWidth="240px"
             maxPanelHeight="400px"
           >
-            <Button compact start={<Icon name="filter" size="s" />} variant="secondary">
+            <ShortcutButton
+              compact
+              shortcut="O"
+              shortcutLabel="Filter assets"
+              start={<Icon name="filter" size="s" />}
+              variant="secondary"
+            >
               Filter
-            </Button>
+            </ShortcutButton>
           </PopoverPanel>
         </HStack>
       </HStack>
@@ -3211,9 +3305,15 @@ function SettingsView({
           >
             Group assets across chains
           </Switch>
-          <Button disabled={!hideBelowValid} loading={busy} type="submit">
+          <ShortcutButton
+            shortcut="V"
+            shortcutLabel="Save settings"
+            disabled={!hideBelowValid}
+            loading={busy}
+            type="submit"
+          >
             Save settings
-          </Button>
+          </ShortcutButton>
         </VStack>
       </form>
       <Box borderedTop paddingTop={3} width="100%">
@@ -3233,14 +3333,16 @@ function SettingsView({
               <VersionInformation />
             </HStack>
           </VStack>
-          <Button
+          <ShortcutButton
+            shortcut="U"
+            shortcutLabel="Check for updates"
             onClick={() => void checkForUpdates()}
             size="s"
             style={{ marginLeft: "auto" }}
             variant="secondary"
           >
             Check for updates
-          </Button>
+          </ShortcutButton>
         </HStack>
       </Box>
       <Box background="bgNegativeWash" borderRadius={300} padding={3}>
@@ -3312,9 +3414,15 @@ function DeleteWalletDialog({
               <Text color="fgNegative" font="display2">
                 {dialog.secondsRemaining}
               </Text>
-              <Button block onClick={cancel} variant="secondary">
+              <ShortcutButton
+                block
+                onClick={cancel}
+                shortcut="B"
+                shortcutLabel="Cancel deletion"
+                variant="secondary"
+              >
                 Cancel
-              </Button>
+              </ShortcutButton>
             </>
           )}
         </VStack>
@@ -3350,9 +3458,15 @@ function DeleteWalletDialog({
           I have backed up my recovery phrase
         </Checkbox>
         <HStack gap={2}>
-          <Button block onClick={cancel} variant="secondary">
+          <ShortcutButton
+            block
+            onClick={cancel}
+            shortcut="B"
+            shortcutLabel="Cancel deletion"
+            variant="secondary"
+          >
             Cancel
-          </Button>
+          </ShortcutButton>
           <Button
             block
             disabled={!backupConfirmed}
@@ -3483,7 +3597,6 @@ function AssetCard({
     <div className="asset-card-slot">
       {grouped ? (
         <Tooltip
-          invertColorScheme={false}
           content={
             <VStack gap={1} style={{ maxHeight: "320px", overflowY: "auto", minWidth: "220px" }}>
               {chains.map((chain) => (
@@ -3519,9 +3632,7 @@ function AssetCard({
           {card}
         </Tooltip>
       ) : gasWarning ? (
-        <Tooltip content={gasWarning} invertColorScheme={false}>
-          {card}
-        </Tooltip>
+        <Tooltip content={gasWarning}>{card}</Tooltip>
       ) : (
         card
       )}

@@ -27,6 +27,7 @@ import { bridgeSelection } from "./bridgeSelection";
 import { CdsSelect } from "./CdsSelect";
 import { ExplorerLink } from "./ExplorerLink";
 import { assetKey } from "./model";
+import { ShortcutButton } from "./shortcuts";
 
 export type CctpRunner = <T>(
   action: () => Promise<T>,
@@ -498,9 +499,14 @@ export function BridgeView({
                 no longer matches the quote.
               </Text>
             )}
-            <Button disabled={busy || !route} onClick={() => void create()}>
+            <ShortcutButton
+              shortcut="E"
+              shortcutLabel="Create transfer"
+              disabled={busy || !route}
+              onClick={() => void create()}
+            >
               Create transfer
-            </Button>
+            </ShortcutButton>
           </VStack>
         )}
         {!preset && !active && (!focused || showNewForm) && (
@@ -610,9 +616,14 @@ export function BridgeView({
                 on both chains.
               </Text>
             )}
-            <Button disabled={busy || !route?.executable || !amount} onClick={() => void create()}>
+            <ShortcutButton
+              shortcut="E"
+              shortcutLabel="Create transfer"
+              disabled={busy || !route?.executable || !amount}
+              onClick={() => void create()}
+            >
               Create transfer
-            </Button>
+            </ShortcutButton>
           </VStack>
         )}
         {focused && terminal && (
@@ -636,9 +647,14 @@ export function BridgeView({
               />
             </Text>
             {onCompleted && done && focused.id === presetOperationId && !focused.needs_sync && (
-              <Button disabled={busy} onClick={onCompleted}>
+              <ShortcutButton
+                shortcut="N"
+                shortcutLabel="Continue to destination swap"
+                disabled={busy}
+                onClick={onCompleted}
+              >
                 Continue to destination swap
-              </Button>
+              </ShortcutButton>
             )}
             {!preset && (
               <Button

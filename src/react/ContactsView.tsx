@@ -12,6 +12,7 @@ import { networkById, networkDisplayName, networks } from "../networks";
 import type { Contact, ContactInput, Network, NetworkId } from "../types";
 import { CdsSelect } from "./CdsSelect";
 import { networksForAddress } from "./contacts";
+import { ShortcutButton } from "./shortcuts";
 
 const ADDRESS_TYPES: ReadonlyArray<{
   id: string;
@@ -309,7 +310,9 @@ export function ContactsView({
               })}
 
               <HStack gap={2}>
-                <Button
+                <ShortcutButton
+                  shortcut="N"
+                  shortcutLabel="Add another address"
                   onClick={() =>
                     setDraft((current) => ({
                       ...current,
@@ -320,13 +323,13 @@ export function ContactsView({
                   variant="secondary"
                 >
                   Add another address
-                </Button>
+                </ShortcutButton>
               </HStack>
             </VStack>
 
             <HStack gap={2} paddingTop={2}>
               {saveDisabledReason ? (
-                <Tooltip content={saveDisabledReason} invertColorScheme={false}>
+                <Tooltip content={saveDisabledReason}>
                   <span tabIndex={0}>
                     <Button disabled type="submit">
                       {draft.id ? "Save contact" : "Add contact"}
@@ -334,9 +337,14 @@ export function ContactsView({
                   </span>
                 </Tooltip>
               ) : (
-                <Button loading={busy || saving} type="submit">
+                <ShortcutButton
+                  shortcut="V"
+                  shortcutLabel={draft.id ? "Save contact" : "Add contact"}
+                  loading={busy || saving}
+                  type="submit"
+                >
                   {draft.id ? "Save contact" : "Add contact"}
-                </Button>
+                </ShortcutButton>
               )}
               {draft.id && (
                 <Button onClick={() => setDraft(blankDraft())} type="button" variant="secondary">
@@ -428,9 +436,14 @@ export function ContactsView({
               Don't show again
             </Checkbox>
             <HStack gap={2} justifyContent="flex-end">
-              <Button onClick={() => setDeleteContactId(null)} variant="secondary">
+              <ShortcutButton
+                shortcut="B"
+                shortcutLabel="Cancel deletion"
+                onClick={() => setDeleteContactId(null)}
+                variant="secondary"
+              >
                 Cancel
-              </Button>
+              </ShortcutButton>
               <Button
                 disabled={busy}
                 onClick={async () => {

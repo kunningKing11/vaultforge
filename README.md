@@ -41,6 +41,14 @@ https://github.com/user-attachments/assets/ff082c14-b698-4070-8c10-5ca884f6a4ed
 
 Relay's authenticated quote service can take `VAULTFORGE_RELAY_API_KEY` from the Rust process environment for less rate limiting. Set it when launching the app (for development, `VAULTFORGE_RELAY_API_KEY=your-key bun run tauri dev`). The key is never included in frontend state or wallet storage. Similarly, LI.FI optionally uses `VAULTFORGE_LIFI_API_KEY` and Jupiter can use `VAULTFORGE_JUPITER_API_KEY`.
 
+### Keyboard shortcuts
+
+Hover over an available shortcut-enabled control to see its key. Press the
+letter by itself when you're outside a text field. The wallet sections use
+`D` for Dashboard, `S` for Send, `R` for Receive, `W` for Swap, `C` for
+Contacts, `A` for Assets, `H` for Activity, and `T` for Settings.
+Use `F` to refresh the portfolio or `L` to lock the wallet.
+
 ### Coming soon
 
 - Tron swaps (the current LI.FI TVM route cannot yet pass the wallet's transaction validation and signing flow)

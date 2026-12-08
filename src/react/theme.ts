@@ -1,7 +1,17 @@
+import type { ComponentConfig } from "@coinbase/cds-web/core/componentConfig";
 import type { ThemeConfig } from "@coinbase/cds-web/core/theme";
 import { defaultTheme } from "@coinbase/cds-web/themes/defaultTheme";
 
 const headingFont = "var(--wallet-heading-font)";
+
+export const walletComponentConfig = {
+  Tooltip: {
+    background: "bgElevation2",
+    color: "fg",
+    elevation: 2,
+    invertColorScheme: false,
+  },
+} as const satisfies ComponentConfig;
 
 export const vaultForgeTheme = {
   ...defaultTheme,

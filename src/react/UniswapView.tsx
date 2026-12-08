@@ -22,6 +22,7 @@ import { AnimatedNumber } from "./AnimatedNumber";
 import { CdsSelect } from "./CdsSelect";
 import { ExplorerLink } from "./ExplorerLink";
 import { assetKey, sortAssetsForSelection, sortNetworksForSelection } from "./model";
+import { ShortcutButton } from "./shortcuts";
 import { slippageBasisPoints } from "./slippage";
 import { SlippagePicker } from "./SlippagePicker";
 import { SwapFiatValue } from "./SwapFiatValue";
@@ -302,9 +303,15 @@ export function UniswapView({
           CCTP transfers are checked live.
         </Text>
         {controller.data.networks.length === 0 && (
-          <Button variant="secondary" disabled={busy} onClick={() => void controller.load()}>
+          <ShortcutButton
+            shortcut="I"
+            shortcutLabel="Load swap networks"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void controller.load()}
+          >
             Load swap networks
-          </Button>
+          </ShortcutButton>
         )}
         {controller.data.networks.length > 0 && networks.length === 0 && (
           <Text font="body">Enable networks in Settings to select swap assets.</Text>
@@ -409,14 +416,16 @@ export function UniswapView({
                   onChange={(event) => change(() => setAmount(event.target.value))}
                 />
               </VStack>
-              <Button
+              <ShortcutButton
+                shortcut="M"
+                shortcutLabel="Max amount"
                 variant="secondary"
                 size="s"
                 disabled={locked || !from}
                 onClick={() => void maximum()}
               >
                 Max
-              </Button>
+              </ShortcutButton>
             </HStack>
             <SwapFiatValue
               baseUnits={enteredBaseUnits}
@@ -441,7 +450,9 @@ export function UniswapView({
             {network && (!from || !to) && (
               <Text font="body">Load assets on the selected networks to request a swap route.</Text>
             )}
-            <Button
+            <ShortcutButton
+              shortcut="Q"
+              shortcutLabel="Refresh quote"
               block
               variant="secondary"
               disabled={busy || !from || !to || !amount}
@@ -457,7 +468,7 @@ export function UniswapView({
                   value={refreshCountdown}
                 />
               </HStack>
-            </Button>
+            </ShortcutButton>
             {(controller.quotes.length > 1 || cctpQuote) && (
               <VStack gap={2} role="group" aria-label="Swap routes">
                 <Text font="headline">Available routes</Text>
@@ -532,11 +543,16 @@ export function UniswapView({
                     ? "Bridge USDC first. The destination swap is quoted after the transfer settles."
                     : `Swap locally first. Estimated output: ${formatWei(composedRoute.expected_usdc ?? composedRoute.bridge.amount_base_units, 6)} USDC. The transfer uses the finalized swap’s minimum output.`}
                 </Text>
-                <Button disabled={busy} onClick={() => onSelectComposition?.(composedRoute)}>
+                <ShortcutButton
+                  shortcut="E"
+                  shortcutLabel="Review selected route"
+                  disabled={busy}
+                  onClick={() => onSelectComposition?.(composedRoute)}
+                >
                   {composedRoute.order === "bridge_then_swap"
                     ? "Review USDC transfer first"
                     : "Review same-chain swap first"}
-                </Button>
+                </ShortcutButton>
               </VStack>
             )}
             {controller.unavailable.map((failure) => (
@@ -560,9 +576,14 @@ export function UniswapView({
                   Circle’s Standard transfer fee is 0 USDC. Review network fees on both chains
                   before confirming the transfer.
                 </Text>
-                <Button disabled={busy} onClick={() => onSelectCctp?.(cctpQuote)}>
+                <ShortcutButton
+                  shortcut="E"
+                  shortcutLabel="Continue with Circle CCTP"
+                  disabled={busy}
+                  onClick={() => onSelectCctp?.(cctpQuote)}
+                >
                   Continue with Circle CCTP
-                </Button>
+                </ShortcutButton>
               </VStack>
             )}
             {!cctpSelected && quote && (

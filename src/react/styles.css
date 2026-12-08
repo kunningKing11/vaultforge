@@ -515,8 +515,13 @@ textarea {
     box-shadow: var(--shadow-elevation2);
   }
 
-  .mobile-nav-button {
+  .mobile-nav > div {
     flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .mobile-nav-button {
+    flex: 1;
     justify-content: center;
     min-width: 0;
     gap: 0;
@@ -761,4 +766,21 @@ textarea {
 .version-document hr {
   border: 0;
   border-top: 1px solid var(--color-bgLine);
+}
+
+.shortcut-tooltip-content {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.shortcut-keycap {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.4em;
+  padding-inline: var(--space-0_25);
+  border: 1px solid currentColor;
+  border-radius: var(--borderRadius-100);
+  font: inherit;
+  line-height: 1.2;
 }
