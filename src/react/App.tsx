@@ -3531,14 +3531,12 @@ function AssetCard({
 
 const activityIcons = new Map<string, IconProps["name"]>([
   ["cctp", "sendReceive"],
-  ["import", "wallet"],
   ["receive", "arrowDown"],
   ["send", "arrowUp"],
   ["swap", "sendReceive"],
-  ["system", "wallet"],
-  ["wallet_created", "wallet"],
-  ["wallet_imported", "wallet"],
 ]);
+
+const walletActivityKinds = new Set(["import", "system", "wallet_created", "wallet_imported"]);
 
 function isTransactionActivity(item: Activity): boolean {
   return ["send", "receive", "swap", "cctp"].includes(item.kind);
@@ -3580,13 +3578,17 @@ function ActivityRow({
       innerSpacing={{ paddingX: 2, paddingY: 1.5 }}
       media={
         <Box background="bgSecondary" borderRadius={200} padding={1}>
-          <Icon
-            active={active}
-            aria-hidden="true"
-            color={transaction ? "fgPrimary" : "fg"}
-            name={activityIcons.get(item.kind) ?? "activity"}
-            size="m"
-          />
+          {walletActivityKinds.has(item.kind) ? (
+            <LegacyIcon svg={walletIcon} />
+          ) : (
+            <Icon
+              active={active}
+              aria-hidden="true"
+              color={transaction ? "fgPrimary" : "fg"}
+              name={activityIcons.get(item.kind) ?? "activity"}
+              size="m"
+            />
+          )}
         </Box>
       }
       onClick={onClick}
