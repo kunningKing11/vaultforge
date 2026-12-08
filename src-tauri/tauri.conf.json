@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.publicnode.com https://api.coingecko.com; font-src 'self' data:"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.publicnode.com https://api.coingecko.com https://raw.githubusercontent.com/kunningKing11/vaultforge/main/ROADMAP.md https://api.github.com/repos/kunningKing11/vaultforge/releases/tags/; font-src 'self' data:"
     }
   },
   "bundle": {

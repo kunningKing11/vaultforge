@@ -39,7 +39,9 @@
     "framer-motion": "^10.18.0",
     "qrcode": "^1.5.4",
     "react": "~19.1.10",
-    "react-dom": "~19.1.10"
+    "react-dom": "~19.1.10",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",

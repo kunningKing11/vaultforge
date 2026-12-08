@@ -670,3 +670,95 @@ textarea {
   width: 100%;
   box-sizing: border-box;
 }
+
+.version-repository-button > :first-child {
+  flex-grow: 0;
+}
+
+.version-document {
+  color: var(--color-fg);
+  font-size: var(--fontSize-body);
+  line-height: var(--lineHeight-body);
+  overflow-wrap: anywhere;
+}
+
+.version-document :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--wallet-heading-font);
+  font-size: var(--fontSize-title3);
+  font-weight: var(--fontWeight-title1);
+  line-height: var(--lineHeight-title3);
+  margin-block: var(--space-3) var(--space-1);
+}
+
+.version-document h1 {
+  font-size: var(--fontSize-title1);
+  line-height: var(--lineHeight-title1);
+}
+
+.version-document h2 {
+  font-size: var(--fontSize-title2);
+  line-height: var(--lineHeight-title2);
+}
+
+.version-document > :is(p, pre, blockquote, ul, ol, table, hr) {
+  margin-block: var(--space-2);
+}
+
+.version-document :is(ul, ol) {
+  padding-inline-start: var(--space-3);
+}
+
+.version-document ul.contains-task-list {
+  list-style: none;
+  padding-inline-start: var(--space-2);
+}
+
+.version-document .task-list-item > input {
+  margin-inline-end: var(--space-1);
+}
+
+.version-document table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.version-document :is(th, td) {
+  padding: var(--space-1);
+  border: 1px solid var(--color-bgLine);
+}
+
+.version-document > :first-child {
+  margin-top: 0;
+}
+
+.version-document > :last-child {
+  margin-bottom: 0;
+}
+
+.version-document :is(code, pre) {
+  font-family: var(--defaultFont-mono);
+}
+
+.version-document pre {
+  overflow: auto;
+  padding: var(--space-2);
+  border-radius: var(--borderRadius-200);
+  background: var(--color-bgSecondary);
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+.version-document pre a {
+  font-family: inherit;
+  text-decoration: underline;
+}
+
+.version-document del {
+  text-decoration: line-through;
+}
+
+.version-document hr {
+  border: 0;
+  border-top: 1px solid var(--color-bgLine);
+}

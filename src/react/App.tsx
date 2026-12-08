@@ -131,6 +131,7 @@ import { SidebarAddress } from "./SidebarAddress";
 import { SwapView } from "./SwapView";
 import { vaultForgeTheme } from "./theme";
 import { type UniswapController, useUniswap } from "./useUniswap";
+import { VersionInformation } from "./VersionInformation";
 
 const MINIMUM_SPLASH_DURATION_MS = 650;
 const AUTO_LOCK_OPTIONS = [
@@ -3171,9 +3172,12 @@ function SettingsView({
         >
           <VStack gap={0.5}>
             <Text font="label1">Application updates</Text>
-            <Text color="fgMuted" font="body">
-              Installed version: v{appVersion}
-            </Text>
+            <HStack alignItems="center" flexWrap="wrap" gap={1}>
+              <Text color="fgMuted" font="body">
+                Installed version: v{appVersion}
+              </Text>
+              <VersionInformation />
+            </HStack>
           </VStack>
           <Button
             onClick={() => void checkForUpdates()}
