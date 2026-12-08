@@ -19,7 +19,7 @@ export function SwapTokenFees({ trade }: { trade: TokenFeeTrade }) {
   return (
     <>
       {swapTokenFeeLabels(trade).map((label) => (
-        <Text key={label} font="caption" color="fgMuted">
+        <Text key={label} font="caption" textTransform="none" color="fgMuted">
           {label}
         </Text>
       ))}

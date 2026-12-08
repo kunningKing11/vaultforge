@@ -36,7 +36,7 @@ https://github.com/user-attachments/assets/ff082c14-b698-4070-8c10-5ca884f6a4ed
 - Send, receive, swap, contacts, assets, activity, and settings screens
 - Encrypted address book with per-address network availability, address-type selection, and contact-name suggestions while sending on a supported chain
 - Same-chain and cross-chain (EVM) swap routes through Relay and LI.FI on supported EVM networks and Solana and direct single-pool Uniswap V3 support for same-chain ERC-20 pairs. Available providers are ranked by exact output.
-- CCTP v2 support on EVM chains and Solana
+- CCTP v2 support on EVM chains and Solana, including Circle routes in Swap when either endpoint is eligible native USDC
 - Responsive React and Coinbase Design System UI with desktop sidebar
 
 Relay's authenticated quote service can take `VAULTFORGE_RELAY_API_KEY` from the Rust process environment for less rate limiting. Set it when launching the app (for development, `VAULTFORGE_RELAY_API_KEY=your-key bun run tauri dev`). The key is never included in frontend state or wallet storage. Similarly, LI.FI optionally uses `VAULTFORGE_LIFI_API_KEY` and Jupiter can use `VAULTFORGE_JUPITER_API_KEY`.

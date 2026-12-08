@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { formatError } from "../format";
 import type {
+  CctpComposition,
+  CctpSwapQuote,
   UniswapComparison,
   UniswapPreparedStep,
   UniswapQuote,
@@ -18,6 +20,10 @@ import {
 } from "./uniswapFlow";
 
 const EMPTY: UniswapState = { networks: [], operations: [] };
+const EMPTY_CCTP: { composition: CctpComposition | null; quote: CctpSwapQuote | null } = {
+  composition: null,
+  quote: null,
+};
 
 /** Owns wallet calls and timers; the screen receives data and action callbacks. */
 export function useUniswap({
@@ -33,6 +39,7 @@ export function useUniswap({
 }) {
   const [data, setData] = useState<UniswapState>(EMPTY);
   const [quote, setQuote] = useState<UniswapQuote | null>(null);
+  const [cctp, setCctp] = useState(EMPTY_CCTP);
   const [quotes, setQuotes] = useState<UniswapQuote[]>([]);
   const [unavailable, setUnavailable] = useState<UniswapComparison["unavailable"]>([]);
   const preferredProvider = useRef<string | null>(null);
@@ -88,6 +95,7 @@ export function useUniswap({
     epoch.current += 1;
     setData(EMPTY);
     setQuote(null);
+    setCctp(EMPTY_CCTP);
     setQuotes([]);
     setUnavailable([]);
     preferredProvider.current = null;
@@ -103,6 +111,7 @@ export function useUniswap({
   const clearQuote = useCallback(() => {
     quoteRequest.current += 1;
     setQuote(null);
+    setCctp(EMPTY_CCTP);
     setQuotes([]);
     setUnavailable([]);
     preferredProvider.current = null;
@@ -118,12 +127,17 @@ export function useUniswap({
           if (!isCurrent() || quoteRequest.current !== serial) return null;
           const selected = selectComparedQuote(next.quotes, preferredProvider.current);
           setQuotes(next.quotes);
+          setCctp({
+            composition: next.cctp_composition ?? null,
+            quote: next.cctp ?? null,
+          });
           setUnavailable(next.unavailable);
           setQuote(selected);
           return selected;
         } catch (failure) {
           if (!isCurrent() || quoteRequest.current !== serial) return null;
           setQuote(null);
+          setCctp(EMPTY_CCTP);
           setQuotes([]);
           setUnavailable([]);
           preferredProvider.current = null;
@@ -153,6 +167,7 @@ export function useUniswap({
         if (!isCurrent()) return null;
         onSession(created.session);
         setQuote(null);
+        setCctp(EMPTY_CCTP);
         setQuotes([]);
         setUnavailable([]);
         preferredProvider.current = null;
@@ -253,6 +268,7 @@ export function useUniswap({
     epoch.current += 1;
     quoteRequest.current += 1;
     setQuote(null);
+    setCctp(EMPTY_CCTP);
     setQuotes([]);
     setUnavailable([]);
     preferredProvider.current = null;
@@ -260,6 +276,8 @@ export function useUniswap({
   }, []);
 
   return {
+    cctpComposition: cctp.composition,
+    cctpQuote: cctp.quote,
     data,
     quote,
     quotes,

@@ -1,6 +1,10 @@
 import { VStack } from "@coinbase/cds-web/layout";
-import { DefaultStepperProgressHorizontal, Stepper } from "@coinbase/cds-web/stepper";
-import type { StepperProgressProps } from "@coinbase/cds-web/stepper";
+import {
+  DefaultStepperLabelHorizontal,
+  DefaultStepperProgressHorizontal,
+  Stepper,
+} from "@coinbase/cds-web/stepper";
+import type { StepperLabelProps, StepperProgressProps } from "@coinbase/cds-web/stepper";
 import { Text } from "@coinbase/cds-web/typography";
 
 import type { UniswapOperation } from "../types";
@@ -24,6 +28,9 @@ const SwapStepProgress = (props: StepperProgressProps) => (
     visitedFill="bgPositive"
   />
 );
+const SwapStepLabel = (props: StepperLabelProps) => (
+  <DefaultStepperLabelHorizontal {...props} textTransform="none" />
+);
 
 /** Read-only progress; changing the highlighted step never triggers a wallet action. */
 export function SwapStepper({
@@ -42,9 +49,10 @@ export function SwapStepper({
         steps={steps}
         activeStepId={stage}
         complete={stage === "done"}
+        StepperLabelComponent={SwapStepLabel}
         StepperProgressComponent={SwapStepProgress}
       />
-      <Text font="caption" color="fgMuted" role="status" aria-live="polite">
+      <Text font="caption" textTransform="none" color="fgMuted" role="status" aria-live="polite">
         Step {index + 1} of {steps.length}: {steps[index]?.label}
       </Text>
     </VStack>

@@ -283,13 +283,7 @@ impl LiveNative<'_> {
                 ],
             )
         } else {
-            let url = format!(
-                "{}/v2/burn/USDC/fees/{}/{}",
-                transfer.route.attestation_host,
-                transfer.route.source.domain,
-                transfer.route.destination.domain
-            );
-            crate::providers::cctp::fetch_standard_fee_at(self.client, &url).await?;
+            crate::providers::cctp::fetch_standard_fee(self.client, &transfer.route).await?;
             let ata = crate::tx::solana::solana_associated_token_address(
                 transfer.sender(),
                 transfer.route.source.usdc,

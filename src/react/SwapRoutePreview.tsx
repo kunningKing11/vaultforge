@@ -58,12 +58,12 @@ export function SwapRoutePreview({ route }: { route: SwapRouteNode[] }) {
               <VStack>
                 <Text font="label1">{node.symbol}</Text>
                 {node.pool_fee !== null && (
-                  <Text font="caption" color="fgMuted">
+                  <Text font="caption" textTransform="none" color="fgMuted">
                     {node.pool_fee / 10000}% pool fee
                   </Text>
                 )}
                 {node.via && (
-                  <Text font="caption" color="fgMuted">
+                  <Text font="caption" textTransform="none" color="fgMuted">
                     {node.via}
                     {node.pool_fee === null && node.via !== "Relay bridge"
                       ? " · fee unavailable"

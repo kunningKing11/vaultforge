@@ -1,6 +1,7 @@
 import { Button } from "@coinbase/cds-web/buttons";
 import { ContentCard } from "@coinbase/cds-web/cards/ContentCard";
 import { TextInput } from "@coinbase/cds-web/controls/TextInput";
+import { Icon } from "@coinbase/cds-web/icons/Icon";
 import { HStack, VStack } from "@coinbase/cds-web/layout";
 import { Text } from "@coinbase/cds-web/typography";
 import { useEffect, useRef, useState } from "react";
@@ -8,7 +9,16 @@ import { useEffect, useRef, useState } from "react";
 import { assetIconPath, chainIconPath } from "../assetIcons";
 import { cryptoDisplaySymbol, formatError, formatWei, toWei } from "../format";
 import { networkById } from "../networks";
-import type { Asset, FiatCurrency, NetworkId } from "../types";
+import type {
+  Asset,
+  CctpComposition,
+  CctpSwapQuote,
+  FiatCurrency,
+  NetworkId,
+  UniswapOperation,
+  UniswapQuote,
+} from "../types";
+import { AnimatedNumber } from "./AnimatedNumber";
 import { CdsSelect } from "./CdsSelect";
 import { ExplorerLink } from "./ExplorerLink";
 import { assetKey, sortAssetsForSelection, sortNetworksForSelection } from "./model";
@@ -22,6 +32,14 @@ import { SwapTokenFees } from "./SwapTokenFees";
 import { nativeSwapToken, quoteProvider } from "./uniswapFlow";
 import type { UniswapController } from "./useUniswap";
 
+const QUOTE_REFRESH_SECONDS = 15;
+
+function maximumNetworkFee(trade: UniswapQuote, fallbackSymbol = ""): string {
+  const native = networkById(trade.network)?.nativeAsset;
+  const decimals = native?.decimals ?? 18;
+  return `${formatWei(trade.approval_max_fee ?? trade.swap_max_fee ?? "0", decimals, decimals)} ${native?.symbol ?? fallbackSymbol}`;
+}
+
 export function UniswapView({
   assets,
   busy,
@@ -30,6 +48,11 @@ export function UniswapView({
   useCryptoSymbols = false,
   fiatCurrency = "USD",
   usdExchangeRate = 1,
+  onSelectCctp,
+  onSelectComposition,
+  onSettled,
+  preset,
+  suspended = false,
 }: {
   assets: Asset[];
   fiatCurrency?: FiatCurrency;
@@ -38,15 +61,29 @@ export function UniswapView({
   useCryptoSymbols?: boolean;
   busy: boolean;
   controller: UniswapController;
+  onSelectCctp?: (quote: CctpSwapQuote) => void;
+  onSelectComposition?: (route: CctpComposition) => void;
+  onSettled?: (operation: UniswapOperation) => void;
+  preset?: CctpComposition;
+  suspended?: boolean;
 }) {
-  const [selectedNetwork, setSelectedNetwork] = useState("");
-  const [destinationChoice, setDestinationChoice] = useState("");
-  const [input, setInput] = useState("");
-  const [output, setOutput] = useState("");
-  const [amount, setAmount] = useState("");
-  const [slippage, setSlippage] = useState("0.5");
-  const [customSlippage, setCustomSlippage] = useState("");
+  const [selectedNetwork, setSelectedNetwork] = useState(preset?.swap_network ?? "");
+  const [destinationChoice, setDestinationChoice] = useState(preset?.swap_network ?? "");
+  const [input, setInput] = useState(
+    preset ? swapTokenKey(preset.swap_network, preset.token_in) : "",
+  );
+  const [output, setOutput] = useState(
+    preset ? swapTokenKey(preset.swap_network, preset.token_out) : "",
+  );
+  const [formAmount, setAmount] = useState("");
+  const [slippage, setSlippage] = useState(preset ? "Custom" : "0.5");
+  const [customSlippage, setCustomSlippage] = useState(
+    preset ? String(preset.slippage_bps / 100) : "",
+  );
+  const [startedQuoteId, setStartedQuoteId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [preferCctp, setPreferCctp] = useState<boolean | null>(null);
+  const [refreshCountdown, setRefreshCountdown] = useState(QUOTE_REFRESH_SECONDS);
   const networks = sortNetworksForSelection(
     (enabledNetworks ?? controller.data.networks).filter(
       (id) => !enabledNetworks || enabledNetworks.includes(id),
@@ -54,9 +91,11 @@ export function UniswapView({
     assets,
   );
   const network =
-    networks.find((candidate) => candidate.id === selectedNetwork)?.id ?? networks[0]?.id;
+    networks.find((candidate) => candidate.id === selectedNetwork)?.id ??
+    (preset ? undefined : networks[0]?.id);
   const tokens = sortAssetsForSelection(assets.filter((asset) => asset.network === network));
-  const from = tokens.find((asset) => assetKey(asset) === input) ?? tokens[0];
+  const from =
+    tokens.find((asset) => assetKey(asset) === input) ?? (preset ? undefined : tokens[0]);
   const destination =
     networks.find((candidate) => candidate.id === destinationChoice)?.id ?? network;
   const outputs = sortAssetsForSelection(
@@ -64,7 +103,11 @@ export function UniswapView({
       (asset) => asset.network === destination && assetKey(asset) !== (from ? assetKey(from) : ""),
     ),
   );
-  const to = outputs.find((asset) => assetKey(asset) === output) ?? outputs[0];
+  const to =
+    outputs.find((asset) => assetKey(asset) === output) ?? (preset ? undefined : outputs[0]);
+  const amount =
+    preset && from ? formatWei(preset.amount_base_units, from.decimals, from.decimals) : formAmount;
+  const locked = busy || Boolean(preset);
   const options = (choices: Asset[]) =>
     choices.map((asset) => ({
       value: assetKey(asset),
@@ -92,6 +135,12 @@ export function UniswapView({
   const justCompleted = controller.data.operations.find(
     (operation) => operation.id === currentOperationId && operation.stage === "done",
   );
+  const started = startedQuoteId
+    ? controller.data.operations.find((operation) => operation.terms.quote_id === startedQuoteId)
+    : undefined;
+  const settled =
+    started?.stage === "done" && started.terminal && !started.needs_sync ? started : undefined;
+  const awaitingSettlement = Boolean(onSettled && started?.stage === "done" && !settled);
   const quote = controller.quote;
   const clearQuote = controller.clearQuote;
   useEffect(() => {
@@ -101,6 +150,7 @@ export function UniswapView({
     setCurrentOperationId(null);
     action();
     setFormError(null);
+    setPreferCctp(null);
     controller.clearQuote();
   };
   const maximum = async () => {
@@ -136,6 +186,37 @@ export function UniswapView({
   } catch {
     enteredBaseUnits = "";
   }
+  const matchesBridge = (bridge: CctpSwapQuote, sourceToken: string, destinationToken: string) =>
+    bridge.amount_base_units === enteredBaseUnits &&
+    swapTokenKey(bridge.source, sourceToken) === fromKey &&
+    swapTokenKey(bridge.destination, destinationToken) === toKey;
+  const candidate = controller.cctpQuote;
+  const cctpQuote =
+    onSelectCctp &&
+    candidate &&
+    matchesBridge(candidate, candidate.source_usdc, candidate.destination_usdc)
+      ? candidate
+      : null;
+  const composition = controller.cctpComposition;
+  const composedRoute =
+    onSelectComposition &&
+    composition &&
+    matchesBridge(
+      composition.bridge,
+      composition.order === "bridge_then_swap"
+        ? composition.bridge.source_usdc
+        : composition.token_in,
+      composition.order === "bridge_then_swap"
+        ? composition.token_out
+        : composition.bridge.destination_usdc,
+    )
+      ? composition
+      : null;
+  const cctpOutput = cctpQuote ? BigInt(cctpQuote.amount_base_units) : null;
+  const topSwapOutput = controller.quotes[0] ? BigInt(controller.quotes[0].quoted_output) : null;
+  const cctpSelected =
+    cctpOutput !== null &&
+    (!quote || (preferCctp ?? (topSwapOutput === null || cctpOutput > topSwapOutput)));
   const nativeAsset = assets.find(
     (asset) => asset.network === network && asset.token_address == null,
   );
@@ -151,6 +232,7 @@ export function UniswapView({
     : nativeAsset;
   const getQuote = () => {
     if (!network || !destination || !from || !to) return;
+    setRefreshCountdown(QUOTE_REFRESH_SECONDS);
     try {
       const amountBaseUnits = toWei(amount, from.decimals);
       if (BigInt(amountBaseUnits) === 0n) throw new Error("Enter an amount greater than zero.");
@@ -169,7 +251,8 @@ export function UniswapView({
   };
   const refresh = useRef(() => {});
   refresh.current = () => {
-    if (busy || active || !amount || !from || !to) return;
+    if (busy || active || suspended || awaitingSettlement || settled || !amount || !from || !to)
+      return;
     try {
       if (BigInt(toWei(amount, from.decimals)) === 0n) return;
       slippageBasisPoints(slippage === "Custom" ? customSlippage : slippage);
@@ -179,22 +262,44 @@ export function UniswapView({
     getQuote();
   };
   useEffect(() => {
-    if (active) return;
+    if (active || suspended || awaitingSettlement || settled) return;
+    setRefreshCountdown(QUOTE_REFRESH_SECONDS);
     const initial = setTimeout(() => refresh.current(), 500);
-    const timer = setInterval(() => refresh.current(), 15000);
+    const timer = setInterval(
+      () => setRefreshCountdown((current) => Math.max(0, current - 1)),
+      1000,
+    );
     return () => {
       clearTimeout(initial);
       clearInterval(timer);
     };
-  }, [active, amount, customSlippage, destination, fromKey, network, slippage, toKey]);
+  }, [
+    active,
+    amount,
+    awaitingSettlement,
+    customSlippage,
+    destination,
+    fromKey,
+    network,
+    settled,
+    slippage,
+    suspended,
+    toKey,
+  ]);
+  useEffect(() => {
+    if (refreshCountdown !== 0) return;
+    refresh.current();
+    setRefreshCountdown(QUOTE_REFRESH_SECONDS);
+  }, [refreshCountdown]);
   return (
     <VStack gap={3}>
       <ContentCard background="bgElevation1" borderRadius={400} gap={3} padding={4}>
         <Text as="h2" font="title1">
-          Swap tokens
+          Swap or transfer
         </Text>
         <Text color="fgMuted" font="body">
-          Choose the assets and networks to swap between. Available routes are checked live.
+          Choose the assets and networks to swap or move between. Available swap routes and Circle
+          CCTP transfers are checked live.
         </Text>
         {controller.data.networks.length === 0 && (
           <Button variant="secondary" disabled={busy} onClick={() => void controller.load()}>
@@ -219,12 +324,22 @@ export function UniswapView({
             Swap complete
           </Text>
         )}
-        {!active && (
+        {awaitingSettlement && (
+          <Text color="fgMuted" font="body" role="status">
+            Waiting for swap finality before continuing to Circle CCTP.
+          </Text>
+        )}
+        {onSettled && settled && (
+          <Button disabled={busy} onClick={() => onSettled(settled)}>
+            Continue to Circle CCTP
+          </Button>
+        )}
+        {!active && !awaitingSettlement && !(onSettled && settled) && (
           <VStack gap={2}>
             <CdsSelect
               label="From network"
               searchable
-              disabled={busy || networks.length === 0}
+              disabled={locked || networks.length === 0}
               value={network ?? ""}
               options={networks.map((candidate) => ({
                 value: candidate.id,
@@ -243,7 +358,7 @@ export function UniswapView({
             <CdsSelect
               label="From asset"
               searchable
-              disabled={busy || tokens.length === 0}
+              disabled={locked || tokens.length === 0}
               value={from ? assetKey(from) : ""}
               options={options(tokens)}
               onChange={(value) =>
@@ -254,7 +369,7 @@ export function UniswapView({
               }
             />
             {from && (
-              <Text color="fgMuted" font="caption">
+              <Text color="fgMuted" font="caption" textTransform="none">
                 Cached balance: {formatWei(from.balance, from.decimals)} {from.symbol}. Live funds
                 are checked before signing.
               </Text>
@@ -262,7 +377,7 @@ export function UniswapView({
             <CdsSelect
               label="To network"
               searchable
-              disabled={busy || networks.length === 0}
+              disabled={locked || networks.length === 0}
               value={destination ?? ""}
               options={networks.map((candidate) => ({
                 value: candidate.id,
@@ -279,7 +394,7 @@ export function UniswapView({
             <CdsSelect
               label="To asset"
               searchable
-              disabled={busy || outputs.length === 0}
+              disabled={locked || outputs.length === 0}
               value={to ? assetKey(to) : ""}
               options={options(outputs)}
               onChange={(value) => change(() => setOutput(value))}
@@ -290,14 +405,14 @@ export function UniswapView({
                   label="Amount to spend"
                   inputMode="decimal"
                   value={amount}
-                  disabled={busy}
+                  disabled={locked}
                   onChange={(event) => change(() => setAmount(event.target.value))}
                 />
               </VStack>
               <Button
                 variant="secondary"
                 size="s"
-                disabled={busy || !from}
+                disabled={locked || !from}
                 onClick={() => void maximum()}
               >
                 Max
@@ -310,7 +425,7 @@ export function UniswapView({
               rate={usdExchangeRate}
             />
             {from && !from.token_address && (
-              <Text font="caption" color="fgMuted">
+              <Text font="caption" color="fgMuted" textTransform="none">
                 Max reserves the estimated network fee
                 {network === "solana" ? " and account rent" : ""}.
               </Text>
@@ -319,7 +434,7 @@ export function UniswapView({
             <SlippagePicker
               value={slippage}
               custom={customSlippage}
-              disabled={busy}
+              disabled={locked}
               onChange={(value) => change(() => setSlippage(value))}
               onCustomChange={(value) => change(() => setCustomSlippage(value))}
             />
@@ -327,22 +442,48 @@ export function UniswapView({
               <Text font="body">Load assets on the selected networks to request a swap route.</Text>
             )}
             <Button
+              block
               variant="secondary"
               disabled={busy || !from || !to || !amount}
               onClick={getQuote}
             >
-              Refresh quote
+              <HStack alignItems="center" gap={1} justifyContent="center">
+                <Icon aria-hidden="true" color="fg" name="refresh" size="s" />
+                <span>Refresh quote - </span>
+                <AnimatedNumber
+                  ariaLive="off"
+                  font="headline"
+                  suffix="s"
+                  value={refreshCountdown}
+                />
+              </HStack>
             </Button>
-            {controller.quotes.length > 1 && (
+            {(controller.quotes.length > 1 || cctpQuote) && (
               <VStack gap={2} role="group" aria-label="Swap routes">
                 <Text font="headline">Available routes</Text>
+                {cctpQuote && (
+                  <Button
+                    aria-pressed={cctpSelected}
+                    disabled={busy}
+                    onClick={() => setPreferCctp(true)}
+                    variant={cctpSelected ? "primary" : "secondary"}
+                  >
+                    Circle CCTP: {formatWei(cctpQuote.amount_base_units, 6)} USDC
+                    {topSwapOutput !== null && cctpOutput !== null && cctpOutput > topSwapOutput
+                      ? " · Highest token output"
+                      : ""}
+                  </Button>
+                )}
                 {controller.quotes.map((option, index) => (
                   <VStack key={option.id} gap={1}>
                     <Button
-                      variant={quote?.id === option.id ? "primary" : "secondary"}
-                      aria-pressed={quote?.id === option.id}
+                      variant={!cctpSelected && quote?.id === option.id ? "primary" : "secondary"}
+                      aria-pressed={!cctpSelected && quote?.id === option.id}
                       disabled={busy}
-                      onClick={() => controller.selectQuote(option.id)}
+                      onClick={() => {
+                        setPreferCctp(false);
+                        controller.selectQuote(option.id);
+                      }}
                     >
                       {quoteProvider(option)}:{" "}
                       {formatWei(
@@ -351,40 +492,80 @@ export function UniswapView({
                         option.output_decimals,
                       )}{" "}
                       {option.output_symbol}
-                      {index === 0 && option.quoted_output !== controller.quotes[1].quoted_output
+                      {index === 0 &&
+                      ((controller.quotes[1] &&
+                        option.quoted_output !== controller.quotes[1].quoted_output) ||
+                        (!controller.quotes[1] && cctpOutput !== null)) &&
+                      (cctpOutput === null || BigInt(option.quoted_output) > cctpOutput)
                         ? " · Highest token output"
                         : ""}
                     </Button>
                     <SwapPlatformFee trade={option} assets={assets} />
                     <SwapTokenFees trade={option} />
-                    <Text font="caption" color="fgMuted">
+                    <Text font="caption" color="fgMuted" textTransform="none">
                       Maximum {option.approval_required ? "approval" : "swap"} network fee:{" "}
-                      {formatWei(
-                        option.approval_max_fee ?? option.swap_max_fee ?? "0",
-                        networkById(option.network)?.nativeAsset.decimals ?? 18,
-                        networkById(option.network)?.nativeAsset.decimals ?? 18,
-                      )}{" "}
-                      {networkById(option.network)?.nativeAsset.symbol}
+                      {maximumNetworkFee(option)}
                       {option.approval_required ? "; swap fee reviewed after approval" : ""}
                     </Text>
                   </VStack>
                 ))}
-                <Text font="caption" color="fgMuted">
-                  Ranked by output tokens after provider fees. Source network fees are separate.
+                <Text font="caption" textTransform="none" color="fgMuted">
+                  Compared by output tokens after provider fees.{" "}
+                  {cctpQuote ? "Network fees are separate." : "Source network fees are separate."}
                 </Text>
                 {network === "solana" && (
-                  <Text font="caption" color="fgMuted">
+                  <Text font="caption" textTransform="none" color="fgMuted">
                     SOL fee estimates include rent for any new token accounts.
                   </Text>
                 )}
               </VStack>
             )}
+            {composedRoute && (
+              <VStack background="bgSecondary" borderRadius={300} gap={2} padding={3}>
+                <Text font="headline">
+                  {composedRoute.order === "bridge_then_swap"
+                    ? "Circle CCTP → swap"
+                    : "Swap → Circle CCTP"}
+                </Text>
+                <Text font="body">
+                  {composedRoute.order === "bridge_then_swap"
+                    ? "Bridge USDC first. The destination swap is quoted after the transfer settles."
+                    : `Swap locally first. Estimated output: ${formatWei(composedRoute.expected_usdc ?? composedRoute.bridge.amount_base_units, 6)} USDC. The transfer uses the finalized swap’s minimum output.`}
+                </Text>
+                <Button disabled={busy} onClick={() => onSelectComposition?.(composedRoute)}>
+                  {composedRoute.order === "bridge_then_swap"
+                    ? "Review USDC transfer first"
+                    : "Review same-chain swap first"}
+                </Button>
+              </VStack>
+            )}
             {controller.unavailable.map((failure) => (
-              <Text key={failure.provider} role="status" font="caption" color="fgWarning">
+              <Text
+                key={failure.provider}
+                role="status"
+                font="caption"
+                textTransform="none"
+                color="fgWarning"
+              >
                 {failure.provider} unavailable: {failure.error}
               </Text>
             ))}
-            {quote && (
+            {cctpSelected && cctpQuote && (
+              <VStack background="bgSecondary" borderRadius={300} gap={2} padding={3}>
+                <Text font="headline">Circle CCTP</Text>
+                <Text font="body">
+                  Expected output: {formatWei(cctpQuote.amount_base_units, 6)} USDC
+                </Text>
+                <Text color="fgMuted" font="caption" textTransform="none">
+                  Circle’s Standard transfer fee is 0 USDC. Review network fees on both chains
+                  before confirming the transfer.
+                </Text>
+                <Button disabled={busy} onClick={() => onSelectCctp?.(cctpQuote)}>
+                  Continue with Circle CCTP
+                </Button>
+              </VStack>
+            )}
+            {!cctpSelected && quote && (
               <VStack background="bgSecondary" borderRadius={300} padding={3} gap={2}>
                 <Text font="headline">{quoteProvider(quote)}</Text>
                 <SwapRoutePreview route={quote.route} />
@@ -414,12 +595,7 @@ export function UniswapView({
                 />
                 <Text font="body">
                   Maximum {quote.approval_required ? "approval" : "swap"} network fee:{" "}
-                  {formatWei(
-                    quote.approval_max_fee ?? quote.swap_max_fee ?? "0",
-                    networkById(quote.network)?.nativeAsset.decimals ?? 18,
-                    networkById(quote.network)?.nativeAsset.decimals ?? 18,
-                  )}{" "}
-                  {networkById(quote.network)?.nativeAsset.symbol ?? "ETH"}
+                  {maximumNetworkFee(quote, "ETH")}
                 </Text>
                 <SwapFiatValue
                   baseUnits={quote.approval_max_fee ?? quote.swap_max_fee ?? ""}
@@ -434,14 +610,17 @@ export function UniswapView({
                     already sent.
                   </Text>
                 )}
-                <Text color="fgMuted" font="caption">
+                <Text color="fgMuted" font="caption" textTransform="none">
                   Updates every 15 seconds. Quote expires at{" "}
                   {new Date(quote.deadline * 1000).toLocaleTimeString()}. Routing and pool fees are
                   included in the expected output.
                 </Text>
                 <Button
                   disabled={busy || quote.deadline * 1000 <= Date.now()}
-                  onClick={() => void controller.start()}
+                  onClick={() => {
+                    if (onSettled) setStartedQuoteId(quote.id);
+                    void controller.start();
+                  }}
                 >
                   {quote.approval_required ? "Start approval" : "Start swap"}
                 </Button>
@@ -624,4 +803,8 @@ export function UniswapView({
         })}
     </VStack>
   );
+}
+
+function swapTokenKey(network: NetworkId, token: string): string {
+  return assetKey({ network, token_address: token === nativeSwapToken(network) ? null : token });
 }

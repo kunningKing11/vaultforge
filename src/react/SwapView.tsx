@@ -1,15 +1,21 @@
 import { Button } from "@coinbase/cds-web/buttons";
-import { ContentCard } from "@coinbase/cds-web/cards/ContentCard";
 import { HStack, VStack } from "@coinbase/cds-web/layout";
 import { Text } from "@coinbase/cds-web/typography";
 import { useState } from "react";
 
-import type { Asset, FiatCurrency, NetworkId, WalletSession } from "../types";
+import type {
+  Asset,
+  CctpComposition,
+  CctpSwapQuote,
+  FiatCurrency,
+  NetworkId,
+  WalletSession,
+} from "../types";
 import { BridgeView, type CctpRunner } from "./BridgeView";
 import { UniswapView } from "./UniswapView";
 import type { UniswapController } from "./useUniswap";
 
-type SwapMode = "uniswap" | "cctp" | null;
+type SwapMode = "uniswap" | "cctp";
 
 export function SwapView({
   busy,
@@ -32,52 +38,42 @@ export function SwapView({
   run: CctpRunner;
   onSession: (session: WalletSession) => void;
 }) {
-  const [mode, setMode] = useState<SwapMode>(null);
+  const [mode, setMode] = useState<SwapMode>("uniswap");
+  const [cctpPreset, setCctpPreset] = useState<CctpSwapQuote | null>(null);
+  const [composition, setComposition] = useState<CctpComposition | null>(null);
+  const [secondLeg, setSecondLeg] = useState(false);
+  const openBridge = (quote: CctpSwapQuote) => {
+    uniswap.stop();
+    setCctpPreset(quote);
+    setMode("cctp");
+  };
+  const swapPreset =
+    composition && (composition.order === "swap_then_bridge" || secondLeg)
+      ? composition
+      : undefined;
+  const backToSwap = () => {
+    uniswap.stop();
+    setMode("uniswap");
+    setCctpPreset(null);
+    setComposition(null);
+    setSecondLeg(false);
+  };
   return (
     <VStack gap={3}>
-      {mode === null && (
-        <HStack flexWrap="wrap" gap={3}>
-          <ContentCard background="bgElevation1" borderRadius={400} gap={2} padding={4}>
-            <Text as="h2" font="title1">
-              Swap tokens
-            </Text>
-            <Text color="fgMuted" font="body">
-              Swap tokens on the same chain or across chains.
-            </Text>
-            <Button
-              onClick={() => {
-                setMode("uniswap");
-                void uniswap.load();
-              }}
-            >
-              Swap tokens
-            </Button>
-          </ContentCard>
-          <ContentCard background="bgElevation1" borderRadius={400} gap={2} padding={4}>
-            <Text as="h2" font="title1">
-              Cross-chain transfer
-            </Text>
-            <Text color="fgMuted" font="body">
-              Move USDC between your supported networks with Circle CCTP.
-            </Text>
-            <Button onClick={() => setMode("cctp")}>Across chains</Button>
-          </ContentCard>
-        </HStack>
-      )}
-      {mode !== null && (
-        <HStack>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              uniswap.stop();
-              setMode(null);
-            }}
-          >
+      {(mode === "cctp" || composition) && (
+        <HStack alignItems="center" gap={2}>
+          <Button variant="secondary" onClick={backToSwap}>
             Back
           </Button>
+          {composition && (
+            <Text color="fgMuted" font="label2">
+              Step {secondLeg ? 2 : 1} of 2 ·{" "}
+              {mode === "cctp" ? "Circle CCTP transfer" : "Same-chain swap"}
+            </Text>
+          )}
         </HStack>
       )}
-      {mode === "uniswap" && (
+      <VStack display={mode === "uniswap" ? "flex" : "none"}>
         <UniswapView
           assets={assets}
           enabledNetworks={enabledNetworks}
@@ -85,14 +81,45 @@ export function SwapView({
           busy={busy}
           controller={uniswap}
           fiatCurrency={fiatCurrency}
+          key={swapPreset ? swapPreset.order : "swap"}
+          onSelectCctp={openBridge}
+          onSelectComposition={(route) => {
+            setComposition(route);
+            setSecondLeg(false);
+            if (route.order === "bridge_then_swap") openBridge(route.bridge);
+            else uniswap.stop();
+          }}
+          onSettled={
+            composition?.order === "swap_then_bridge" && !secondLeg
+              ? (operation) => {
+                  setSecondLeg(true);
+                  openBridge({
+                    ...composition.bridge,
+                    amount_base_units: operation.terms.minimum_received,
+                  });
+                }
+              : undefined
+          }
+          preset={swapPreset}
+          suspended={mode !== "uniswap"}
           usdExchangeRate={usdExchangeRate}
         />
-      )}
+      </VStack>
       {mode === "cctp" && (
         <BridgeView
           assets={assets}
           enabledNetworks={enabledNetworks}
           busy={busy}
+          onCompleted={
+            composition?.order === "bridge_then_swap" && !secondLeg
+              ? () => {
+                  setSecondLeg(true);
+                  setCctpPreset(null);
+                  setMode("uniswap");
+                }
+              : undefined
+          }
+          preset={cctpPreset ?? undefined}
           run={run}
           onSession={onSession}
         />

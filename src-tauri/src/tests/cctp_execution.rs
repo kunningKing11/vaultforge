@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use super::{
     CctpPreparedSource, CctpSourceProvider, create_source_operation, prepare_source_step,
-    submit_source_step,
+    submit_source_step, wallet_swap_transfer,
 };
 use crate::cctp::CctpTransfer;
 use crate::dto::{AssetIdentity, FiatCurrency, Wallet};
@@ -587,4 +587,62 @@ fn save_failure_blocks_broadcast() {
     assert_eq!(last_attempt(&state).status, TransactionStatus::Signed);
 
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn wallet_swap_transfer_only_quotes_enabled_circle_native_pairs() {
+    let state = execution_state(Path::new("/tmp/vaultforge-cctp-quote-test"));
+    let mut guard = state.lock().unwrap();
+    let wallet = guard.wallet.as_mut().unwrap();
+    let source = source_asset();
+    let destination = destination_asset();
+
+    let transfer = wallet_swap_transfer(wallet, &source, &destination, "1000000")
+        .unwrap()
+        .unwrap();
+    assert_eq!(transfer.recipient(), test_address());
+    assert_eq!(transfer.amount(), 1_000_000);
+    assert!(wallet.operations.is_empty());
+    assert!(wallet_swap_transfer(wallet, &source, &destination, "0").is_err());
+    assert!(
+        wallet_swap_transfer(wallet, &source, &source, "1000000")
+            .unwrap()
+            .is_none()
+    );
+    let bridged = AssetIdentity::new(
+        &destination.network,
+        Some("0x1111111111111111111111111111111111111111"),
+    );
+    assert!(
+        wallet_swap_transfer(wallet, &source, &bridged, "1000000")
+            .unwrap()
+            .is_none()
+    );
+
+    let solana_route = crate::cctp::CctpRoute::for_networks(&source.network, "solana").unwrap();
+    let solana = AssetIdentity::new("solana", Some(solana_route.destination.usdc));
+    assert!(
+        wallet_swap_transfer(wallet, &source, &solana, "1000000")
+            .unwrap()
+            .is_none()
+    );
+    wallet.enabled_networks.push("solana".into());
+    wallet.addresses.insert(
+        "solana".into(),
+        "So11111111111111111111111111111111111111112".into(),
+    );
+    assert!(
+        wallet_swap_transfer(wallet, &source, &solana, "1000000")
+            .unwrap()
+            .is_some()
+    );
+    let lowercase = AssetIdentity::new(
+        "solana",
+        Some(&solana_route.destination.usdc.to_ascii_lowercase()),
+    );
+    assert!(
+        wallet_swap_transfer(wallet, &source, &lowercase, "1000000")
+            .unwrap()
+            .is_none()
+    );
 }

@@ -2,15 +2,26 @@ import { Button } from "@coinbase/cds-web/buttons";
 import { ContentCard } from "@coinbase/cds-web/cards/ContentCard";
 import { TextInput } from "@coinbase/cds-web/controls";
 import { Box, HStack, VStack } from "@coinbase/cds-web/layout";
-import { DefaultStepperProgressHorizontal, Stepper } from "@coinbase/cds-web/stepper";
-import type { StepperProgressProps } from "@coinbase/cds-web/stepper";
+import {
+  DefaultStepperLabelHorizontal,
+  DefaultStepperProgressHorizontal,
+  Stepper,
+} from "@coinbase/cds-web/stepper";
+import type { StepperLabelProps, StepperProgressProps } from "@coinbase/cds-web/stepper";
 import { Text } from "@coinbase/cds-web/typography";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { assetIconPath, chainIconPath } from "../assetIcons";
 import { formatWei, toWei } from "../format";
 import { networkById, networkDisplayName } from "../networks";
-import type { Asset, CctpPreparedStep, CctpState, NetworkId, WalletSession } from "../types";
+import type {
+  Asset,
+  CctpPreparedStep,
+  CctpState,
+  CctpSwapQuote,
+  NetworkId,
+  WalletSession,
+} from "../types";
 import { walletApi } from "../walletApi";
 import { bridgeSelection } from "./bridgeSelection";
 import { CdsSelect } from "./CdsSelect";
@@ -30,6 +41,9 @@ const CctpStepProgress = (props: StepperProgressProps) => (
     completeFill="bgPositive"
     visitedFill="bgPositive"
   />
+);
+const CctpStepLabel = (props: StepperLabelProps) => (
+  <DefaultStepperLabelHorizontal {...props} textTransform="none" />
 );
 const stepLabel = (step: CctpPreparedStep["step"]) =>
   ({
@@ -91,12 +105,16 @@ export function BridgeView({
   busy,
   run,
   onSession,
+  onCompleted,
+  preset,
   assets = [],
   enabledNetworks,
 }: {
   assets?: readonly Asset[];
   enabledNetworks?: readonly NetworkId[];
   busy: boolean;
+  onCompleted?: () => void;
+  preset?: CctpSwapQuote;
   run: CctpRunner;
   onSession: (session: WalletSession) => void;
 }) {
@@ -109,6 +127,7 @@ export function BridgeView({
   const [autoConfirmed, setAutoConfirmed] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
   const [showNewForm, setShowNewForm] = useState(false);
+  const [presetOperationId, setPresetOperationId] = useState<string | null>(null);
   const alive = useRef(true);
   const nextPoll = useRef(new Map<string, number>());
   const autoCancel = useRef(false);
@@ -179,8 +198,27 @@ export function BridgeView({
     destination: selectedDestination,
     sourceNetworks,
     destinationNetworks,
-    route,
+    route: manualRoute,
   } = bridgeSelection(data.routes, assets, enabledNetworks, sourceChoice, destinationChoice);
+  const matchingRoute = preset
+    ? data.routes.find(
+        (route) =>
+          route.executable &&
+          route.source === preset.source &&
+          route.destination === preset.destination &&
+          route.destination_address === preset.recipient &&
+          assetKey({ network: preset.source, token_address: route.source_usdc }) ===
+            assetKey({ network: preset.source, token_address: preset.source_usdc }) &&
+          assetKey({ network: preset.destination, token_address: route.destination_usdc }) ===
+            assetKey({ network: preset.destination, token_address: preset.destination_usdc }) &&
+          (!enabledNetworks ||
+            (enabledNetworks.includes(preset.source) &&
+              enabledNetworks.includes(preset.destination))),
+      )
+    : undefined;
+  const route = preset
+    ? matchingRoute && { ...matchingRoute, source: preset.source, destination: preset.destination }
+    : manualRoute;
   useEffect(() => {
     if (selectedSource && selectedSource !== sourceChoice) setSelectedSource(selectedSource);
     if (selectedDestination && selectedDestination !== destinationChoice)
@@ -204,7 +242,14 @@ export function BridgeView({
     ? assets.find((asset) => assetKey(asset) === assetKey(sourceAsset))
     : undefined;
   const active = data.operations.find((operation) => !TERMINAL_STEPS.includes(operation.step));
-  const focused = active ?? data.operations[data.operations.length - 1] ?? null;
+  const previous = preset
+    ? data.operations.find((operation) => operation.id === presetOperationId)
+    : data.operations[data.operations.length - 1];
+  const focused = active ?? previous ?? null;
+  const activeId = active?.id;
+  useEffect(() => {
+    if (preset && activeId && !onCompleted) setPresetOperationId(activeId);
+  }, [activeId, onCompleted, preset]);
   const focusedId = focused?.id ?? null;
   useEffect(() => {
     if (lastFocusedId.current !== focusedId) {
@@ -239,10 +284,11 @@ export function BridgeView({
       const result = await walletApi.createCctpTransfer({
         sourceNetwork: route.source,
         destinationNetwork: route.destination,
-        recipient: recipient || route.destination_address,
-        amountBaseUnits: toWei(amount, 6),
+        recipient: preset?.recipient ?? (recipient || route.destination_address),
+        amountBaseUnits: preset?.amount_base_units ?? toWei(amount, 6),
       });
       if (!alive.current) return;
+      if (preset) setPresetOperationId(result.operation_id);
       onSession(result.session);
       setAmount("");
       await load();
@@ -319,7 +365,9 @@ export function BridgeView({
         for (let round = 0; round < 6 && !autoCancel.current && alive.current; round++) {
           const state = await load().catch(() => null);
           if (!state || !alive.current || autoCancel.current) break;
-          const op = state.operations.find((operation) => operation.id === operationId);
+          const op: CctpOperation | undefined = state.operations.find(
+            (operation) => operation.id === operationId,
+          );
           if (!op || TERMINAL_STEPS.includes(op.step)) break;
           if (op.step === "AwaitingAttestation" && !op.can_mint && !op.prepared) {
             let ready = false;
@@ -350,7 +398,7 @@ export function BridgeView({
             if (!ready && !autoCancel.current) break;
             continue;
           }
-          let prepared = op.prepared;
+          let prepared: CctpPreparedStep | null = op.prepared;
           if (!prepared) {
             if (!(await waitForIdle())) break;
             const next = await run(async () => walletApi.prepareCctpStep({ operationId }));
@@ -432,9 +480,30 @@ export function BridgeView({
           steps={STAGES.map((stage) => ({ ...stage }))}
           activeStepId={stage}
           complete={done}
+          StepperLabelComponent={CctpStepLabel}
           StepperProgressComponent={CctpStepProgress}
         />
-        {!active && (!focused || showNewForm) && (
+        {preset && !focused && (
+          <VStack gap={2}>
+            <Text font="headline">
+              {formatWei(preset.amount_base_units, 6)} USDC · {name(preset.source)} →{" "}
+              {name(preset.destination)}
+            </Text>
+            <Text color="fgMuted" font="body">
+              Destination wallet: {preset.recipient}
+            </Text>
+            {!route && (
+              <Text color="fgMuted" font="body" role="status">
+                The quoted route is unavailable while Circle transfer details load or if the wallet
+                no longer matches the quote.
+              </Text>
+            )}
+            <Button disabled={busy || !route} onClick={() => void create()}>
+              Create transfer
+            </Button>
+          </VStack>
+        )}
+        {!preset && !active && (!focused || showNewForm) && (
           <VStack gap={2}>
             <CdsSelect
               label="From network"
@@ -468,7 +537,7 @@ export function BridgeView({
               onChange={() => undefined}
             />
             {sourceBalance && (
-              <Text color="fgMuted" font="caption">
+              <Text color="fgMuted" font="caption" textTransform="none">
                 Cached balance: {formatWei(sourceBalance.balance, sourceBalance.decimals)} USDC.
               </Text>
             )}
@@ -501,7 +570,7 @@ export function BridgeView({
               disabled={busy || !destinationAsset}
               onChange={() => undefined}
             />
-            <Text color="fgMuted" font="caption">
+            <Text color="fgMuted" font="caption" textTransform="none">
               Cross-chain transfers currently support Circle-native USDC on these routes. Bridged
               USDC and other tokens are not interchangeable with it.
             </Text>
@@ -536,7 +605,7 @@ export function BridgeView({
               }
             />
             {route && (
-              <Text font="caption" color="fgMuted">
+              <Text font="caption" textTransform="none" color="fgMuted">
                 Source account: {route.sender}. Standard protocol fee: 0 USDC. Keep native gas funds
                 on both chains.
               </Text>
@@ -566,15 +635,22 @@ export function BridgeView({
                 type="address"
               />
             </Text>
-            <Button
-              disabled={busy}
-              onClick={() => {
-                setReview(null);
-                setShowNewForm(true);
-              }}
-            >
-              New transfer
-            </Button>
+            {onCompleted && done && focused.id === presetOperationId && !focused.needs_sync && (
+              <Button disabled={busy} onClick={onCompleted}>
+                Continue to destination swap
+              </Button>
+            )}
+            {!preset && (
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setReview(null);
+                  setShowNewForm(true);
+                }}
+              >
+                New transfer
+              </Button>
+            )}
           </VStack>
         )}
         {focused && !terminal && (

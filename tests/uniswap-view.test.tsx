@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { MediaQueryProvider } from "@coinbase/cds-web/system";
 import { ThemeProvider } from "@coinbase/cds-web/system/ThemeProvider";
 import { defaultTheme } from "@coinbase/cds-web/themes/defaultTheme";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -44,6 +45,8 @@ const quote: UniswapQuote = {
 };
 function controller(operations: UniswapOperation[] = []): UniswapController {
   return {
+    cctpComposition: null,
+    cctpQuote: null,
     data: { networks: ["base"], operations },
     quote,
     quotes: [quote],
@@ -112,15 +115,17 @@ function render(
   rate = 1,
 ) {
   return renderToStaticMarkup(
-    <ThemeProvider theme={defaultTheme} activeColorScheme="dark">
-      <UniswapView
-        assets={choices}
-        busy={false}
-        controller={value}
-        fiatCurrency={currency}
-        usdExchangeRate={rate}
-      />
-    </ThemeProvider>,
+    <MediaQueryProvider>
+      <ThemeProvider theme={defaultTheme} activeColorScheme="dark">
+        <UniswapView
+          assets={choices}
+          busy={false}
+          controller={value}
+          fiatCurrency={currency}
+          usdExchangeRate={rate}
+        />
+      </ThemeProvider>
+    </MediaQueryProvider>,
   );
 }
 

@@ -58,7 +58,7 @@ export function SwapPlatformFee({ trade, assets }: { trade: FeeTrade; assets: re
   const display = platformFeeDisplay(trade, assets);
   if (display === null) return null;
   return (
-    <Text font="caption" color="fgMuted">
+    <Text font="caption" textTransform="none" color="fgMuted">
       {display}
     </Text>
   );

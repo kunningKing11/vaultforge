@@ -35,7 +35,7 @@ export function SwapFiatValue({
   rate: number;
 }) {
   return (
-    <Text font="caption" color="fgMuted">
+    <Text font="caption" textTransform="none" color="fgMuted">
       {swapFiatValue(baseUnits, asset, currency, rate)}
     </Text>
   );

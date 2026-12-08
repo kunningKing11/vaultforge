@@ -7,9 +7,9 @@ use chrono::Utc;
 use serde::Serialize;
 use sha3::{Digest, Keccak256};
 
-use crate::cctp::CctpTransfer;
+use crate::cctp::{CctpEnvironment, CctpRoute, CctpTransfer};
 use crate::derivation::signing_key_from_mnemonic;
-use crate::dto::{AssetIdentity, WalletSession};
+use crate::dto::{AssetIdentity, Wallet, WalletSession};
 use crate::operations::{
     EvmAttemptContext, Operation, OperationKind, OperationStep, TransactionAttempt,
     TransactionStatus, TransactionStep, advance_operation, create_operation,
@@ -48,6 +48,88 @@ pub(crate) trait CctpSourceProvider {
         &self,
         transfer: &CctpTransfer,
     ) -> impl Future<Output = Result<(u128, u128), String>> + Send;
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CctpSwapQuote {
+    pub(crate) source: String,
+    pub(crate) destination: String,
+    pub(crate) source_usdc: String,
+    pub(crate) destination_usdc: String,
+    pub(crate) amount_base_units: String,
+    pub(crate) recipient: String,
+}
+
+pub(crate) fn wallet_transfer_for_route(
+    wallet: &Wallet,
+    route: &CctpRoute,
+    source: &AssetIdentity,
+    destination: &AssetIdentity,
+    amount: &str,
+) -> Result<Option<CctpTransfer>, String> {
+    if !wallet.enabled_networks.contains(&route.source.network.id)
+        || !wallet
+            .enabled_networks
+            .contains(&route.destination.network.id)
+    {
+        return Ok(None);
+    }
+
+    let sender = wallet
+        .addresses
+        .get(&route.source.network.address_key)
+        .ok_or("Wallet source-chain address unavailable")?;
+    let recipient = wallet
+        .addresses
+        .get(&route.destination.network.address_key)
+        .ok_or("Wallet destination-chain address unavailable")?;
+    CctpTransfer::new(
+        source,
+        destination,
+        sender,
+        recipient,
+        amount.parse().map_err(|_| "Invalid CCTP amount")?,
+    )
+    .map(Some)
+}
+
+pub(crate) fn wallet_swap_transfer(
+    wallet: &Wallet,
+    source: &AssetIdentity,
+    destination: &AssetIdentity,
+    amount: &str,
+) -> Result<Option<CctpTransfer>, String> {
+    let Ok(route) = CctpRoute::for_networks(&source.network, &destination.network) else {
+        return Ok(None);
+    };
+    if route.environment != CctpEnvironment::Mainnet
+        || *source != AssetIdentity::new(&source.network, Some(route.source.usdc))
+        || *destination != AssetIdentity::new(&destination.network, Some(route.destination.usdc))
+    {
+        return Ok(None);
+    }
+    wallet_transfer_for_route(wallet, &route, source, destination, amount)
+}
+
+impl From<CctpTransfer> for CctpSwapQuote {
+    fn from(transfer: CctpTransfer) -> Self {
+        Self {
+            source: transfer.route.source.network.id.clone(),
+            destination: transfer.route.destination.network.id.clone(),
+            source_usdc: transfer.route.source.usdc.into(),
+            destination_usdc: transfer.route.destination.usdc.into(),
+            amount_base_units: transfer.amount().to_string(),
+            recipient: transfer.recipient().into(),
+        }
+    }
+}
+
+pub(crate) async fn quote_wallet_swap(
+    client: &reqwest::Client,
+    transfer: CctpTransfer,
+) -> Result<CctpSwapQuote, String> {
+    crate::providers::cctp::fetch_standard_fee(client, &transfer.route).await?;
+    Ok(transfer.into())
 }
 
 #[derive(Serialize)]

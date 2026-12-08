@@ -1833,11 +1833,75 @@ pub(crate) struct UniswapQuoteError {
     pub(crate) error: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CctpOrder {
+    BridgeThenSwap,
+    SwapThenBridge,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CctpComposition {
+    order: CctpOrder,
+    bridge: crate::cctp_execution::CctpSwapQuote,
+    swap_network: String,
+    token_in: String,
+    token_out: String,
+    amount_base_units: String,
+    slippage_bps: u16,
+    expected_usdc: Option<String>,
+}
+
+enum CctpCandidate {
+    Direct(crate::cctp::CctpTransfer),
+    Composite(CctpOrder, crate::cctp::CctpTransfer),
+}
+
+enum CircleQuote {
+    Direct(crate::cctp_execution::CctpSwapQuote),
+    Composite(CctpComposition),
+}
+
+fn cctp_candidate(
+    wallet: &crate::dto::Wallet,
+    source: &str,
+    destination: &str,
+    token_in: &str,
+    token_out: &str,
+    input: &str,
+) -> Result<Option<CctpCandidate>, String> {
+    let Ok(route) = crate::cctp::CctpRoute::for_networks(source, destination) else {
+        return Ok(None);
+    };
+    let usdc_in = AssetIdentity::new(source, Some(route.source.usdc));
+    let usdc_out = AssetIdentity::new(destination, Some(route.destination.usdc));
+    let from = AssetIdentity::new(source, Some(token_in));
+    let to = AssetIdentity::new(destination, Some(token_out));
+    let wallet_transfer = |amount| {
+        crate::cctp_execution::wallet_transfer_for_route(
+            wallet, &route, &usdc_in, &usdc_out, amount,
+        )
+    };
+    match (from == usdc_in, to == usdc_out) {
+        (true, true) => Ok(wallet_transfer(input)?.map(CctpCandidate::Direct)),
+        (true, false) => Ok(wallet_transfer(input)?
+            .map(|transfer| CctpCandidate::Composite(CctpOrder::BridgeThenSwap, transfer))),
+        // Validate the route before the local quote determines its exact USDC output.
+        (false, true) => Ok(wallet_transfer("1")?
+            .map(|transfer| CctpCandidate::Composite(CctpOrder::SwapThenBridge, transfer))),
+        (false, false) => Ok(None),
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct UniswapComparison {
     /// All quotes have the same input/output identities and exact input amount.
     /// Higher output comes first. Source-chain gas costs are displayed separately.
     pub(crate) quotes: Vec<UniswapQuote>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cctp: Option<crate::cctp_execution::CctpSwapQuote>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cctp_composition: Option<CctpComposition>,
     pub(crate) unavailable: Vec<UniswapQuoteError>,
 }
 
@@ -1861,12 +1925,19 @@ pub(crate) async fn compare_quotes(
     slippage: u16,
     native_max: bool,
 ) -> Result<UniswapComparison, String> {
-    let generation = {
+    let (generation, cctp_transfer) = {
         let guard = state.lock().map_err(|_| "State lock failed")?;
-        if guard.locked || guard.wallet.is_none() {
-            return Err("Unlock the wallet before requesting swap routes".into());
-        }
-        guard.wallet_generation
+        let wallet = guard
+            .wallet
+            .as_ref()
+            .filter(|_| !guard.locked)
+            .ok_or("Unlock the wallet before requesting swap routes")?;
+        let transfer = if native_max || source == destination {
+            Ok(None)
+        } else {
+            cctp_candidate(wallet, source, destination, token_in, token_out, input)
+        };
+        (guard.wallet_generation, transfer)
     };
     if native_max && source == "solana" && destination == "solana" {
         if crate::swap_routes::token_identity(source, token_in).is_some() {
@@ -1882,6 +1953,8 @@ pub(crate) async fn compare_quotes(
             quote_native_max(state, client, source, destination, token_out, slippage).await?;
         return Ok(UniswapComparison {
             quotes: vec![quote],
+            cctp: None,
+            cctp_composition: None,
             unavailable: vec![],
         });
     }
@@ -1951,14 +2024,70 @@ pub(crate) async fn compare_quotes(
         }
         Some(crate::jupiter::quote(state, client, token_in, token_out, input, slippage).await)
     };
+    let cctp = async {
+        let candidate = match cctp_transfer {
+            Ok(Some(candidate)) => candidate,
+            Ok(None) => return None,
+            Err(error) => return Some(Err(error)),
+        };
+        Some(async {
+            match candidate {
+                CctpCandidate::Direct(transfer) => {
+                    crate::cctp_execution::quote_wallet_swap(client, transfer)
+                        .await
+                        .map(CircleQuote::Direct)
+                }
+                CctpCandidate::Composite(order, transfer) => {
+                    let source_usdc = transfer.route.source.usdc.to_string();
+                    let bridge_quote = crate::cctp_execution::quote_wallet_swap(client, transfer);
+                    let (bridge, swap_network, swap_in, swap_out, expected_usdc) = match order {
+                        CctpOrder::BridgeThenSwap => {
+                            let bridge = bridge_quote.await?;
+                            let mint = bridge.destination_usdc.clone();
+                            (bridge, destination, mint, token_out.to_string(), None)
+                        }
+                        CctpOrder::SwapThenBridge => {
+                            let usdc = source_usdc;
+                            let (bridge, swap) = futures_util::future::join(
+                                bridge_quote,
+                                Box::pin(compare_quotes(
+                                    state, client, source, source, token_in, &usdc, input, slippage, false,
+                                )),
+                            ).await;
+                            let mut bridge = bridge?;
+                            let local = swap?;
+                            let quote = local.quotes.first().ok_or("No same-chain route to Circle USDC")?;
+                            let minimum = amount(&quote.minimum_received)?;
+                            if minimum == 0 || minimum > crate::cctp::MAX_BURN_AMOUNT {
+                                return Err("Same-chain swap output is outside the Circle transfer limit".into());
+                            }
+                            bridge.amount_base_units = quote.minimum_received.clone();
+                            (bridge, source, token_in.to_string(), usdc, Some(quote.quoted_output.clone()))
+                        }
+                    };
+                    Ok(CircleQuote::Composite(CctpComposition {
+                        order,
+                        bridge,
+                        swap_network: swap_network.into(),
+                        token_in: swap_in,
+                        token_out: swap_out,
+                        amount_base_units: input.into(),
+                        slippage_bps: slippage,
+                        expected_usdc,
+                    }))
+                }
+            }
+        }.await)
+    };
     let timeout = std::time::Duration::from_secs(30);
-    let ((relay, direct, lifi), jupiter) = futures_util::future::join(
+    let ((relay, direct, lifi), jupiter, cctp) = futures_util::future::join3(
         futures_util::future::join3(
             tokio::time::timeout(timeout, relay),
             tokio::time::timeout(timeout, direct),
             tokio::time::timeout(timeout, lifi),
         ),
         tokio::time::timeout(timeout, jupiter),
+        tokio::time::timeout(timeout, cctp),
     )
     .await;
     let jupiter =
@@ -1970,12 +2099,17 @@ pub(crate) async fn compare_quotes(
         ))
     });
     let lifi = lifi.unwrap_or_else(|_| Err("LI.FI quote timed out; refresh to retry".into()));
-    let comparison = collect_provider_quotes(vec![
-        ("Relay", Some(relay)),
-        ("Uniswap V3", direct),
-        ("LI.FI", Some(lifi)),
-        ("Jupiter", jupiter),
-    ])?;
+    let cctp =
+        cctp.unwrap_or_else(|_| Some(Err("Circle CCTP quote timed out; refresh to retry".into())));
+    let comparison = collect_comparison(
+        vec![
+            ("Relay", Some(relay)),
+            ("Uniswap V3", direct),
+            ("LI.FI", Some(lifi)),
+            ("Jupiter", jupiter),
+        ],
+        cctp,
+    )?;
     let mut guard = state.lock().map_err(|_| "State lock failed")?;
     if !guard.can_commit_refresh(generation) {
         return Err("Wallet session changed while comparing routes".into());
@@ -2009,8 +2143,16 @@ fn collect_quotes(
     collect_provider_quotes(vec![("Relay", Some(relay)), ("Uniswap V3", direct)])
 }
 
+#[cfg(test)]
 fn collect_provider_quotes(
     candidates: Vec<(&str, Option<Result<UniswapQuote, String>>)>,
+) -> Result<UniswapComparison, String> {
+    collect_comparison(candidates, None)
+}
+
+fn collect_comparison(
+    candidates: Vec<(&str, Option<Result<UniswapQuote, String>>)>,
+    cctp: Option<Result<CircleQuote, String>>,
 ) -> Result<UniswapComparison, String> {
     let mut quotes = Vec::new();
     let mut unavailable = Vec::new();
@@ -2027,15 +2169,26 @@ fn collect_provider_quotes(
             None => {}
         }
     }
-    if quotes.is_empty() {
+    let (cctp, cctp_composition) = match cctp {
+        Some(Ok(CircleQuote::Direct(quote))) => (Some(quote), None),
+        Some(Ok(CircleQuote::Composite(quote))) => (None, Some(quote)),
+        Some(Err(error)) => {
+            unavailable.push(UniswapQuoteError {
+                provider: "Circle CCTP".into(),
+                error,
+            });
+            (None, None)
+        }
+        None => (None, None),
+    };
+    if quotes.is_empty() && cctp.is_none() && cctp_composition.is_none() {
         return Err(unavailable
             .iter()
             .map(|e| format!("{}: {}", e.provider, e.error))
             .collect::<Vec<_>>()
             .join("; "));
     }
-    let first = &quotes[0];
-    for quote in &quotes[1..] {
+    for (first, quote) in quotes.iter().zip(quotes.iter().skip(1)) {
         if quote.network != first.network
             || quote.destination_network != first.destination_network
             || AssetIdentity::new(
@@ -2072,6 +2225,8 @@ fn collect_provider_quotes(
     });
     Ok(UniswapComparison {
         quotes,
+        cctp,
+        cctp_composition,
         unavailable,
     })
 }

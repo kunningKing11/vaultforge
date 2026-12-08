@@ -1,6 +1,8 @@
 //! Read-only preparation. Durable authorization, signing, and broadcast are task 8.
 
-use crate::cctp::{BURN_GAS_BUDGET, CctpTransfer, MINT_GAS_BUDGET, STANDARD_FINALITY_THRESHOLD};
+use crate::cctp::{
+    BURN_GAS_BUDGET, CctpRoute, CctpTransfer, MINT_GAS_BUDGET, STANDARD_FINALITY_THRESHOLD,
+};
 use crate::providers::evm::{
     EvmCallEstimate, estimate_evm_call, estimate_with_fee_headroom, evm_max_native_fee,
     fetch_evm_allowance, fetch_evm_fee_estimate, fetch_evm_native_balance,
@@ -76,6 +78,17 @@ pub(crate) async fn fetch_standard_fee_at(
     validate_standard_fee(&json)
 }
 
+pub(crate) async fn fetch_standard_fee(
+    client: &reqwest::Client,
+    route: &CctpRoute,
+) -> Result<(), String> {
+    let url = format!(
+        "{}/v2/burn/USDC/fees/{}/{}",
+        route.attestation_host, route.source.domain, route.destination.domain
+    );
+    fetch_standard_fee_at(client, &url).await
+}
+
 fn require_gas(balance: u128, fee: u128, context: &str) -> Result<(), String> {
     if balance < fee {
         return Err(format!("Insufficient native gas funds for CCTP {context}"));
@@ -92,12 +105,7 @@ pub(crate) async fn prepare_cctp_source(
         return Err("Solana CCTP source execution preparation is unavailable; native attestation reads are supported".into());
     }
 
-    let route = &transfer.route;
-    let fee_url = format!(
-        "{}/v2/burn/USDC/fees/{}/{}",
-        route.attestation_host, route.source.domain, route.destination.domain
-    );
-    fetch_standard_fee_at(client, &fee_url).await?;
+    fetch_standard_fee(client, &transfer.route).await?;
     prepare_source_after_fee_check(client, transfer).await
 }
 

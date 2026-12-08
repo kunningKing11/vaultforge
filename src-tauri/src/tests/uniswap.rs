@@ -429,6 +429,74 @@ fn cancelling_after_included_approval_keeps_its_receipt_and_allows_a_fresh_quote
 }
 
 #[test]
+fn circle_candidates_order_the_two_legs_by_the_usdc_endpoint() {
+    use crate::cctp_execution::tests::{destination_asset, source_asset};
+    let directory = temp_dir("cctp-composition");
+    let state = execution_state(&directory);
+    let guard = state.lock().unwrap();
+    let wallet = guard.wallet.as_ref().unwrap();
+    let source = source_asset();
+    let destination = destination_asset();
+    let usdc_in = source.token_address.as_deref().unwrap();
+    let usdc_out = destination.token_address.as_deref().unwrap();
+    let candidate = |from, to| {
+        cctp_candidate(
+            wallet,
+            &source.network,
+            &destination.network,
+            from,
+            to,
+            "1234567",
+        )
+        .unwrap()
+    };
+    assert!(matches!(
+        candidate(usdc_in, usdc_out),
+        Some(CctpCandidate::Direct(_))
+    ));
+    assert!(matches!(
+        candidate(usdc_in, OUTPUT),
+        Some(CctpCandidate::Composite(CctpOrder::BridgeThenSwap, transfer))
+            if transfer.amount() == 1_234_567
+    ));
+    assert!(matches!(
+        candidate(INPUT, usdc_out),
+        Some(CctpCandidate::Composite(CctpOrder::SwapThenBridge, _))
+    ));
+    assert!(candidate(INPUT, OUTPUT).is_none());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn comparison_includes_cctp_when_other_providers_fail() {
+    let cctp = crate::cctp_execution::CctpSwapQuote {
+        source: "ethereum".into(),
+        destination: "arbitrum_one".into(),
+        source_usdc: "source".into(),
+        destination_usdc: "destination".into(),
+        amount_base_units: "1000000".into(),
+        recipient: "recipient".into(),
+    };
+    let comparison = collect_comparison(
+        vec![("Relay", Some(Err("offline".into())))],
+        Some(Ok(CircleQuote::Direct(cctp))),
+    )
+    .unwrap();
+    assert!(comparison.quotes.is_empty());
+    assert_eq!(comparison.cctp.unwrap().amount_base_units, "1000000");
+    assert_eq!(comparison.unavailable[0].provider, "Relay");
+
+    let comparison = collect_comparison(
+        vec![("Relay", Some(Ok(comparison_quote())))],
+        Some(Err("nonzero Standard fee".into())),
+    )
+    .unwrap();
+    assert_eq!(comparison.quotes.len(), 1);
+    assert!(comparison.cctp.is_none());
+    assert_eq!(comparison.unavailable[0].provider, "Circle CCTP");
+}
+
+#[test]
 fn comparison_includes_lifi_and_preserves_case_sensitive_solana_identity() {
     let mut relay = comparison_quote();
     relay.id = "relay".into();

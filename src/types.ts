@@ -401,7 +401,29 @@ export type UniswapQuote = {
   output_decimals: number;
 };
 
+export type CctpSwapQuote = {
+  source: NetworkId;
+  destination: NetworkId;
+  source_usdc: string;
+  destination_usdc: string;
+  amount_base_units: string;
+  recipient: string;
+};
+
+export type CctpComposition = {
+  order: "bridge_then_swap" | "swap_then_bridge";
+  bridge: CctpSwapQuote;
+  swap_network: NetworkId;
+  token_in: string;
+  token_out: string;
+  amount_base_units: string;
+  slippage_bps: number;
+  expected_usdc: string | null;
+};
+
 export type UniswapComparison = {
+  cctp?: CctpSwapQuote;
+  cctp_composition?: CctpComposition;
   quotes: UniswapQuote[];
   unavailable: { provider: string; error: string }[];
 };
