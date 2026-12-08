@@ -98,6 +98,8 @@ pub(crate) fn session_from_state(state: &AppState) -> WalletSession {
                 use_crypto_symbols: false,
                 hide_below_usd: default_hide_below_usd(),
                 group_assets_by_chain: false,
+                contacts: vec![],
+                skip_contact_delete_confirmation: false,
             };
         }
 
@@ -115,6 +117,8 @@ pub(crate) fn session_from_state(state: &AppState) -> WalletSession {
             use_crypto_symbols: false,
             hide_below_usd: default_hide_below_usd(),
             group_assets_by_chain: false,
+            contacts: vec![],
+            skip_contact_delete_confirmation: false,
         };
     };
 
@@ -133,6 +137,8 @@ pub(crate) fn session_from_state(state: &AppState) -> WalletSession {
             use_crypto_symbols: false,
             hide_below_usd: default_hide_below_usd(),
             group_assets_by_chain: false,
+            contacts: vec![],
+            skip_contact_delete_confirmation: false,
         };
     }
 
@@ -179,6 +185,8 @@ pub(crate) fn session_from_state(state: &AppState) -> WalletSession {
         use_crypto_symbols: wallet.use_crypto_symbols,
         hide_below_usd: wallet.hide_below_usd,
         group_assets_by_chain: wallet.group_assets_by_chain,
+        contacts: wallet.contacts.clone(),
+        skip_contact_delete_confirmation: wallet.skip_contact_delete_confirmation,
     }
 }
 

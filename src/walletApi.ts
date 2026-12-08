@@ -5,6 +5,7 @@ import type {
   CctpAttestationProgress,
   CctpPreparedStep,
   CctpState,
+  ContactInput,
   FiatCurrency,
   NetworkId,
   SignedTransaction,
@@ -45,6 +46,10 @@ export const walletApi = {
     invoke<WalletRefreshResult>("unlock_wallet", args),
   lockWallet: () => invoke<null>("lock_wallet"),
   clearWallet: () => invoke<WalletSession>("clear_wallet"),
+  saveContact: (args: ContactInput) =>
+    invoke<WalletSession>("save_contact", { ...args, id: args.id ?? null }),
+  deleteContact: (args: { id: string; skipConfirmation: boolean }) =>
+    invoke<WalletSession>("delete_contact", args),
   updateWalletSettings: (args: {
     name: string;
     fiatCurrency: FiatCurrency;

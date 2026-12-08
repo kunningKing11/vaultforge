@@ -34,6 +34,8 @@ const unlockedSession: WalletSession = {
   use_crypto_symbols: false,
   hide_below_usd: 1,
   group_assets_by_chain: false,
+  contacts: [],
+  skip_contact_delete_confirmation: false,
 };
 
 const ethereumAsset: Asset = {

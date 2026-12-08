@@ -5,6 +5,7 @@ use super::{
     decrypt_wallet, derive_storage_key, encrypt_wallet, persist_state_wallet, read_stored_wallet,
 };
 use crate::activity::{activity, hash_secret};
+use crate::contacts::{Contact, ContactAddress};
 use crate::dto::{AssetIdentity, FiatCurrency, Wallet, WalletPayload};
 use crate::operations::{CctpData, OperationStep, TransactionStatus, TransactionStep};
 use crate::state::AppState;
@@ -40,6 +41,15 @@ fn encrypts_and_decrypts_wallet_payload() {
         use_crypto_symbols: true,
         hide_below_usd: crate::dto::default_hide_below_usd(),
         group_assets_by_chain: true,
+        skip_contact_delete_confirmation: true,
+        contacts: vec![Contact {
+            id: "contact-1".to_string(),
+            name: "Alice".to_string(),
+            addresses: vec![ContactAddress {
+                address: format!("0x{}", "11".repeat(20)),
+                networks: vec!["ethereum".to_string(), "base".to_string()],
+            }],
+        }],
     };
     wallet.activity[0].asset = Some(AssetIdentity::new("ethereum", Some("0xABC")));
     wallet.activity[0].counter_asset = Some(AssetIdentity::new("base", Some("0xABC")));
@@ -66,6 +76,14 @@ fn encrypts_and_decrypts_wallet_payload() {
 
     let decrypted = decrypt_wallet(&stored, wallet_password).unwrap();
     assert_eq!(decrypted.wallet().name, wallet.name);
+    assert_eq!(decrypted.wallet().contacts, wallet.contacts);
+    assert!(decrypted.wallet().skip_contact_delete_confirmation);
+    assert!(
+        serde_json::to_value(&stored)
+            .unwrap()
+            .get("skip_contact_delete_confirmation")
+            .is_none()
+    );
     assert_eq!(decrypted.wallet().operations, wallet.operations);
     assert_eq!(
         decrypted.wallet().activity[0].tx_status,
@@ -178,6 +196,7 @@ fn legacy_payloads_default_the_missing_display_preferences() {
         "activity": [],
     }))
     .unwrap();
+    assert!(!payload.skip_contact_delete_confirmation);
     assert_eq!(payload.hide_below_usd, 1.0);
     assert!(!payload.group_assets_by_chain);
 }

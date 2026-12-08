@@ -33,6 +33,8 @@ fn locked_session_does_not_expose_secrets() {
         use_crypto_symbols: false,
         hide_below_usd: crate::dto::default_hide_below_usd(),
         group_assets_by_chain: false,
+        contacts: Vec::new(),
+        skip_contact_delete_confirmation: true,
     };
     state.wallet = Some(wallet);
     state.locked = true;
@@ -47,6 +49,7 @@ fn locked_session_does_not_expose_secrets() {
     assert!(session.usd_exchange_rate.is_none());
     assert!(session.assets.is_empty());
     assert!(session.activity.is_empty());
+    assert!(!session.skip_contact_delete_confirmation);
     assert!(
         !serde_json::to_string(&session)
             .unwrap()
@@ -87,6 +90,8 @@ fn unlocked_tron_state() -> AppState {
         use_crypto_symbols: false,
         hide_below_usd: crate::dto::default_hide_below_usd(),
         group_assets_by_chain: true,
+        contacts: Vec::new(),
+        skip_contact_delete_confirmation: false,
     });
     state
 }

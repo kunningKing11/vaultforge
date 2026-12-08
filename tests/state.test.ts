@@ -18,6 +18,8 @@ function session(overrides: Partial<WalletSession> = {}): WalletSession {
     use_crypto_symbols: true,
     hide_below_usd: 1,
     group_assets_by_chain: true,
+    contacts: [],
+    skip_contact_delete_confirmation: false,
     ...overrides,
   };
 }
@@ -45,6 +47,14 @@ describe("wallet session transitions", () => {
     expect(walletStateFromSession(session({ locked: true, wallet_name: null }))).toEqual({
       status: "locked",
       name: "Wallet",
+    });
+  });
+
+  test("keeps the saved contact deletion preference in an unlocked session", () => {
+    expect(
+      walletStateFromSession(session({ skip_contact_delete_confirmation: true })),
+    ).toMatchObject({
+      skipContactDeleteConfirmation: true,
     });
   });
 
@@ -97,6 +107,8 @@ describe("wallet session transitions", () => {
       useCryptoSymbols: true,
       hideBelowUsd: 1,
       groupAssetsByChain: true,
+      contacts: [],
+      skipContactDeleteConfirmation: false,
     });
   });
 

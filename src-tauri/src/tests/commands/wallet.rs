@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::{
-    apply_wallet_settings, finish_operation_recovery, refresh_filecoin_address,
-    validate_hide_below_usd,
+    apply_wallet_settings, delete_contact_from_state, finish_operation_recovery,
+    refresh_filecoin_address, validate_hide_below_usd,
 };
+use crate::contacts::Contact;
 use crate::dto::{FiatCurrency, Wallet};
 use crate::state::{AppState, StoredWalletMetadata};
 use crate::tests::sample_operation;
@@ -28,6 +29,8 @@ fn recovery_state(path: PathBuf) -> AppState {
         use_crypto_symbols: false,
         hide_below_usd: crate::dto::default_hide_below_usd(),
         group_assets_by_chain: false,
+        contacts: Vec::new(),
+        skip_contact_delete_confirmation: false,
     });
     state.stored_wallet = Some(StoredWalletMetadata {
         wallet_name: "Recovery wallet".to_string(),
@@ -58,6 +61,8 @@ fn applies_all_wallet_settings_together() {
         use_crypto_symbols: false,
         hide_below_usd: crate::dto::default_hide_below_usd(),
         group_assets_by_chain: false,
+        contacts: Vec::new(),
+        skip_contact_delete_confirmation: false,
     };
 
     apply_wallet_settings(
@@ -78,6 +83,43 @@ fn applies_all_wallet_settings_together() {
     assert!(wallet.use_crypto_symbols);
     assert_eq!(wallet.hide_below_usd, 2.5);
     assert!(wallet.group_assets_by_chain);
+}
+
+#[test]
+fn contact_deletion_persists_the_preference_and_rolls_back_on_failure() {
+    let path = std::env::temp_dir().join(format!(
+        "vaultforge-contact-delete-{}",
+        crate::activity::random_hex(16)
+    ));
+    let mut state = recovery_state(path.clone());
+    let contact = |id: &str| Contact {
+        id: id.into(),
+        name: id.into(),
+        addresses: Vec::new(),
+    };
+    state.wallet.as_mut().unwrap().contacts = vec![contact("first"), contact("second")];
+    let password = "test contact wallet password";
+    let (key, salt) = super::derive_storage_key(password, None).unwrap();
+
+    state.encryption_key = None;
+    assert!(delete_contact_from_state(&mut state, "first", true).is_err());
+    let wallet = state.wallet.as_ref().unwrap();
+    assert_eq!(wallet.contacts.len(), 2);
+    assert!(!wallet.skip_contact_delete_confirmation);
+
+    state.encryption_key = Some(key);
+    state.storage_salt = Some(salt);
+    let session = delete_contact_from_state(&mut state, "first", true).unwrap();
+    assert!(session.skip_contact_delete_confirmation);
+    assert_eq!(session.contacts, vec![contact("second")]);
+    let session = delete_contact_from_state(&mut state, "second", false).unwrap();
+    assert!(session.skip_contact_delete_confirmation);
+
+    let stored = super::read_stored_wallet(&path).unwrap().unwrap();
+    let decrypted = super::decrypt_wallet(&stored, password).unwrap();
+    assert!(decrypted.wallet().contacts.is_empty());
+    assert!(decrypted.wallet().skip_contact_delete_confirmation);
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -177,6 +219,8 @@ fn unlock_migrates_legacy_filecoin_addresses() {
         use_crypto_symbols: false,
         hide_below_usd: crate::dto::default_hide_below_usd(),
         group_assets_by_chain: false,
+        contacts: Vec::new(),
+        skip_contact_delete_confirmation: false,
     };
     refresh_filecoin_address(&mut wallet).unwrap();
     assert_eq!(

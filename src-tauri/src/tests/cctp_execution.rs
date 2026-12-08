@@ -138,6 +138,8 @@ pub(crate) fn execution_state(directory: &Path) -> Mutex<AppState> {
         use_crypto_symbols: false,
         hide_below_usd: crate::dto::default_hide_below_usd(),
         group_assets_by_chain: false,
+        contacts: Vec::new(),
+        skip_contact_delete_confirmation: false,
     });
     state.encryption_key = Some([9; 32]);
     state.storage_salt = Some(vec![2; 16]);

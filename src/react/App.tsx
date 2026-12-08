@@ -41,6 +41,7 @@ import appLogoUrl from "../../src-tauri/icons/icon.svg";
 import { assetIconPath, chainIconPath, UNKNOWN_ASSET_ICON } from "../assetIcons";
 import activityIcon from "../assets/icons/activity.svg" with { type: "text" };
 import assetsIcon from "../assets/icons/assets.svg" with { type: "text" };
+import contactsIcon from "../assets/icons/contacts.svg" with { type: "text" };
 import copyIcon from "../assets/icons/copy.svg" with { type: "text" };
 import dashboardIcon from "../assets/icons/dashboard.svg" with { type: "text" };
 import downloadIcon from "../assets/icons/download.svg" with { type: "text" };
@@ -80,6 +81,7 @@ import {
 import type {
   Activity,
   Asset,
+  ContactInput,
   FiatCurrency,
   NetworkId,
   QrResilience,
@@ -100,6 +102,7 @@ import { AnimatedNumber } from "./AnimatedNumber";
 import { type AssetGroup, assetGroupChains, assetGroups } from "./assetGroups";
 import { type CctpRunner } from "./BridgeView";
 import { CdsSelect } from "./CdsSelect";
+import { ContactsView } from "./ContactsView";
 import { acceptDisclaimer, hasAcceptedDisclaimer } from "./disclaimer";
 import { ExplorerLink } from "./ExplorerLink";
 import { lowGasWarnings } from "./lowGas";
@@ -126,6 +129,7 @@ import {
   type WalletState,
 } from "./model";
 import { PasswordInput } from "./PasswordInput";
+import { RecipientField } from "./RecipientField";
 import { RelativeTime } from "./RelativeTime";
 import { SelectionIcon } from "./SelectionIcon";
 import { solanaTokenSendDetails } from "./sendReview";
@@ -160,6 +164,7 @@ const NAV_ITEMS: ReadonlyArray<{
   { view: "send", label: "Send", icon: sendUpIcon },
   { view: "receive", label: "Receive", icon: receiveIcon },
   { view: "swap", label: "Swap", icon: swapIcon },
+  { view: "contacts", label: "Contacts", icon: contactsIcon },
   { view: "assets", label: "Assets", icon: assetsIcon },
   { view: "activity", label: "Activity", icon: activityIcon },
   { view: "settings", label: "Settings", icon: settingsIcon },
@@ -627,6 +632,18 @@ function WalletApplication({
     [beginOperation, commitSession, endOperation, toast],
   );
 
+  const saveContact = useCallback(
+    (contact: ContactInput) =>
+      runSessionCommand("save_contact", () => walletApi.saveContact(contact)),
+    [runSessionCommand],
+  );
+
+  const deleteContact = useCallback(
+    (id: string, skipConfirmation: boolean) =>
+      runSessionCommand("delete_contact", () => walletApi.deleteContact({ id, skipConfirmation })),
+    [runSessionCommand],
+  );
+
   const clearWallet = useCallback(async () => {
     invalidatePortfolioRefresh();
     const success = await runSessionCommand("clear_wallet", () => walletApi.clearWallet());
@@ -800,6 +817,8 @@ function WalletApplication({
           onRefresh={() => void refreshPortfolio()}
           onSign={signTransaction}
           onSaveSettings={saveWalletSettings}
+          onSaveContact={saveContact}
+          onDeleteContact={deleteContact}
           runCctp={runCctp}
           onCctpSession={commitSession}
           uniswap={uniswap}
@@ -1320,6 +1339,8 @@ function WalletShell({
   onRefresh,
   onSign,
   onSaveSettings,
+  onSaveContact,
+  onDeleteContact,
   runCctp,
   onCctpSession,
   uniswap,
@@ -1342,6 +1363,8 @@ function WalletShell({
   onSaveSettings: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<boolean>;
+  onSaveContact: (contact: ContactInput) => Promise<boolean>;
+  onDeleteContact: (id: string, skipConfirmation: boolean) => Promise<boolean>;
   runCctp: CctpRunner;
   onCctpSession: (session: WalletSession) => void;
   uniswap: UniswapController;
@@ -1444,6 +1467,8 @@ function WalletShell({
             onCancelSignedTransaction={onCancelSignedTransaction}
             onSign={onSign}
             onSaveSettings={onSaveSettings}
+            onSaveContact={onSaveContact}
+            onDeleteContact={onDeleteContact}
             runCctp={runCctp}
             onCctpSession={onCctpSession}
             uniswap={uniswap}
@@ -1469,6 +1494,8 @@ function WalletView({
   onCancelSignedTransaction,
   onSign,
   onSaveSettings,
+  onSaveContact,
+  onDeleteContact,
   runCctp,
   onCctpSession,
   uniswap,
@@ -1489,6 +1516,8 @@ function WalletView({
   onSaveSettings: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<boolean>;
+  onSaveContact: (contact: ContactInput) => Promise<boolean>;
+  onDeleteContact: (id: string, skipConfirmation: boolean) => Promise<boolean>;
   runCctp: CctpRunner;
   onCctpSession: (session: WalletSession) => void;
   uniswap: UniswapController;
@@ -1548,6 +1577,16 @@ function WalletView({
         busy={state.operation.busy}
         run={runCctp}
         onSession={onCctpSession}
+      />
+    );
+  if (state.navigation.currentView === "contacts")
+    return (
+      <ContactsView
+        busy={state.operation.busy}
+        contacts={wallet.contacts}
+        onDelete={onDeleteContact}
+        onSave={onSaveContact}
+        skipDeleteConfirmation={wallet.skipContactDeleteConfirmation}
       />
     );
   if (state.navigation.currentView === "assets")
@@ -2605,11 +2644,11 @@ function SendForm({
               No assets are available on this network.
             </Text>
           )}
-          <TextInput
-            label="Recipient address"
-            onChange={(event) => updateDraft((current) => ({ ...current, to: event.target.value }))}
+          <RecipientField
+            contacts={wallet.contacts}
+            network={draft.network}
+            onChange={(value) => updateDraft((current) => ({ ...current, to: value }))}
             placeholder={sendAddressPlaceholder(draft.network)}
-            required
             value={draft.to}
           />
           {draft.network === "xrpl" && (
@@ -3772,6 +3811,8 @@ function successMessage(command: SessionCommand) {
     swap_tokens: "Swaps are not implemented. No funds were moved.",
     clear_wallet: "Local wallet cleared.",
     refresh_portfolio: "Portfolio refreshed.",
+    save_contact: "Contact saved.",
+    delete_contact: "Contact deleted.",
   };
   return messages[command];
 }

@@ -3,6 +3,7 @@ import type {
   Activity,
   Asset,
   AssetIdentity,
+  Contact,
   FiatCurrency,
   Network,
   NetworkId,
@@ -114,6 +115,8 @@ export type WalletState =
       useCryptoSymbols: boolean;
       hideBelowUsd: number;
       groupAssetsByChain: boolean;
+      contacts: Contact[];
+      skipContactDeleteConfirmation: boolean;
     };
 
 export type SetupWizardState = {
@@ -291,6 +294,8 @@ export function walletStateFromSession(session: WalletSession): WalletState {
     useCryptoSymbols: session.use_crypto_symbols,
     hideBelowUsd: session.hide_below_usd ?? 1,
     groupAssetsByChain: session.group_assets_by_chain ?? false,
+    contacts: session.contacts ?? [],
+    skipContactDeleteConfirmation: session.skip_contact_delete_confirmation ?? false,
   };
 }
 

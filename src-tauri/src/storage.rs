@@ -166,6 +166,8 @@ pub(crate) fn encrypt_wallet(
         use_crypto_symbols: wallet.use_crypto_symbols,
         hide_below_usd: wallet.hide_below_usd,
         group_assets_by_chain: wallet.group_assets_by_chain,
+        contacts: wallet.contacts.clone(),
+        skip_contact_delete_confirmation: wallet.skip_contact_delete_confirmation,
     };
     let plaintext = serde_json::to_vec(&payload);
     clear_secret_string(&mut payload.mnemonic);
@@ -252,6 +254,8 @@ pub(crate) fn decrypt_wallet(
             },
             hide_below_usd: payload.hide_below_usd,
             group_assets_by_chain: payload.group_assets_by_chain,
+            contacts: payload.contacts,
+            skip_contact_delete_confirmation: payload.skip_contact_delete_confirmation,
         }),
         key: Some(key),
         salt: Some(salt),

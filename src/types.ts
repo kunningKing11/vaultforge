@@ -52,6 +52,23 @@ export type Activity = {
   tx_status?: TxStatus | null;
 };
 
+export type ContactAddress = {
+  address: string;
+  networks: NetworkId[];
+};
+
+export type Contact = {
+  id: string;
+  name: string;
+  addresses: ContactAddress[];
+};
+
+export type ContactInput = {
+  id?: string | null;
+  name: string;
+  addresses: ContactAddress[];
+};
+
 export type WalletSession = {
   has_wallet: boolean;
   locked: boolean;
@@ -66,6 +83,8 @@ export type WalletSession = {
   use_crypto_symbols: boolean;
   hide_below_usd: number;
   group_assets_by_chain: boolean;
+  contacts: Contact[];
+  skip_contact_delete_confirmation: boolean;
 };
 
 export type CctpAttestationProgress = {
@@ -137,10 +156,20 @@ export type SessionCommand =
   | "send_transaction"
   | "swap_tokens"
   | "clear_wallet"
-  | "refresh_portfolio";
+  | "refresh_portfolio"
+  | "save_contact"
+  | "delete_contact";
 
 export type View =
-  "dashboard" | "send" | "receive" | "swap" | "assets" | "activity" | "security" | "settings";
+  | "dashboard"
+  | "send"
+  | "receive"
+  | "swap"
+  | "contacts"
+  | "assets"
+  | "activity"
+  | "security"
+  | "settings";
 
 export type QrResilience = "L" | "M" | "Q" | "H";
 

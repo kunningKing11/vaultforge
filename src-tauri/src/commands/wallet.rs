@@ -5,6 +5,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::activity::{activity_event, hash_secret};
 use crate::commands::market::refresh_wallet_portfolio;
+use crate::contacts::{Contact, ContactAddress, prepare_contact, upsert_contact};
 use crate::derivation::{
     BitcoinAccount, derive_addresses_from_mnemonic_filtered, generate_mnemonic,
     validate_recovery_phrase_word_count,
@@ -152,6 +153,80 @@ pub(crate) async fn update_wallet_settings(
 }
 
 #[tauri::command]
+pub(crate) fn save_contact(
+    state: State<'_, Mutex<AppState>>,
+    id: Option<String>,
+    name: String,
+    addresses: Vec<ContactAddress>,
+) -> Result<WalletSession, String> {
+    let mut state = state.lock().map_err(|_| "State lock failed")?;
+    if state.locked {
+        return Err("Wallet is locked".to_string());
+    }
+    let wallet = state
+        .wallet
+        .as_mut()
+        .ok_or_else(|| "No wallet exists yet".to_string())?;
+    let contact = prepare_contact(&wallet.contacts, id, &name, addresses)?;
+    let previous_contacts = wallet.contacts.clone();
+    upsert_contact(&mut wallet.contacts, contact);
+    persist_contacts(&mut state, previous_contacts, false)?;
+    Ok(session_from_state(&state))
+}
+
+#[tauri::command]
+pub(crate) fn delete_contact(
+    state: State<'_, Mutex<AppState>>,
+    id: String,
+    skip_confirmation: bool,
+) -> Result<WalletSession, String> {
+    let mut state = state.lock().map_err(|_| "State lock failed")?;
+    delete_contact_from_state(&mut state, &id, skip_confirmation)
+}
+
+fn delete_contact_from_state(
+    state: &mut AppState,
+    id: &str,
+    skip_confirmation: bool,
+) -> Result<WalletSession, String> {
+    if state.locked {
+        return Err("Wallet is locked".to_string());
+    }
+    let wallet = state
+        .wallet
+        .as_mut()
+        .ok_or_else(|| "No wallet exists yet".to_string())?;
+    let Some(index) = wallet.contacts.iter().position(|contact| contact.id == id) else {
+        return Err("Contact not found".to_string());
+    };
+    let previous_contacts = wallet.contacts.clone();
+    wallet.contacts.remove(index);
+    persist_contacts(state, previous_contacts, skip_confirmation)?;
+    Ok(session_from_state(state))
+}
+
+fn persist_contacts(
+    state: &mut AppState,
+    previous_contacts: Vec<Contact>,
+    skip_confirmation: bool,
+) -> Result<(), String> {
+    let wallet = state
+        .wallet
+        .as_mut()
+        .ok_or_else(|| "No wallet exists yet".to_string())?;
+    let previous_preference = wallet.skip_contact_delete_confirmation;
+    wallet.skip_contact_delete_confirmation |= skip_confirmation;
+    if let Err(error) = persist_state_wallet(state) {
+        if let Some(wallet) = state.wallet.as_mut() {
+            wallet.contacts = previous_contacts;
+            wallet.skip_contact_delete_confirmation = previous_preference;
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub(crate) async fn create_wallet(
     state: State<'_, Mutex<AppState>>,
     clients: State<'_, ProviderClients>,
@@ -212,6 +287,8 @@ pub(crate) async fn create_wallet(
         use_crypto_symbols,
         hide_below_usd: default_hide_below_usd(),
         group_assets_by_chain: true,
+        contacts: Vec::new(),
+        skip_contact_delete_confirmation: false,
     };
 
     let mut state = state.lock().map_err(|_| "State lock failed")?;
@@ -286,6 +363,8 @@ pub(crate) async fn import_wallet(
         use_crypto_symbols,
         hide_below_usd: default_hide_below_usd(),
         group_assets_by_chain: true,
+        contacts: Vec::new(),
+        skip_contact_delete_confirmation: false,
     };
 
     let mut state = state.lock().map_err(|_| "State lock failed")?;

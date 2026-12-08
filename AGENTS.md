@@ -82,12 +82,16 @@ type WalletSession = {
   use_crypto_symbols: boolean;
   hide_below_usd: number;
   group_assets_by_chain: boolean;
+  contacts: Contact[];
+  skip_contact_delete_confirmation: boolean;
 };
 ```
 
 `hide_below_usd` is the USD value below which assets are hidden from portfolio views. It defaults to 1 for new wallets and legacy payloads without the field, so no envelope version bump is required; the settings command rejects non-finite or negative amounts.
 
 `group_assets_by_chain` persists the portfolio display preference. New and imported wallets default it to true; legacy payloads without the field default to false, so no envelope version bump is required.
+
+`Contact` entries persist encrypted inside the wallet payload as `{ id, name, addresses: [{ address, networks }] }`. Each network may map to only one address on a contact, and every selected network must validate the address with its chain rules. Legacy payloads default to an empty contact list. Confirming a deletion with “Don’t show again” sets the encrypted `skip_contact_delete_confirmation` preference in the same save. Older wallets default to showing the dialog, with no storage version change. The send screen offers name matches only while the typed value cannot become an address on the selected network; contacts without that network are omitted, and no match reports `No contacts found.`
 
 `Asset.token_address` is optional and nullable. Native assets use `null`; ERC-20 tokens use contracts and SPL tokens use mints. Identify assets by network and nullable token identifier, never ticker or name; EVM contracts compare case-insensitively, Solana and Tron identifiers exactly. Use shared identity helpers for selection and caches. `symbol` and `unicode_symbol` are display metadata; signing dispatch depends on `token_address`.
 

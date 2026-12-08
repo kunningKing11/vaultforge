@@ -33,7 +33,8 @@ https://github.com/user-attachments/assets/ff082c14-b698-4070-8c10-5ca884f6a4ed
 - Ordinary send status updates are saved in encrypted wallet storage and survive reloads
 - Wallet-password confirmation and strength feedback for encrypted wallet setup
 - One-time risk acknowledgment before wallet setup or unlock, with the full MIT License available in-app
-- Send, receive, swap, assets, activity, and settings screens
+- Send, receive, swap, contacts, assets, activity, and settings screens
+- Encrypted address book with per-address network availability, address-type selection, and contact-name suggestions while sending on a supported chain
 - Same-chain and cross-chain (EVM) swap routes through Relay and LI.FI on supported EVM networks and Solana and direct single-pool Uniswap V3 support for same-chain ERC-20 pairs. Available providers are ranked by exact output.
 - CCTP v2 support on EVM chains and Solana
 - Responsive React and Coinbase Design System UI with desktop sidebar

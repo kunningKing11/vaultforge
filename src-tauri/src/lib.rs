@@ -10,6 +10,7 @@ mod cctp_execution;
 mod cctp_mint;
 mod cctp_native;
 mod commands;
+mod contacts;
 mod derivation;
 mod dto;
 mod jupiter;
@@ -77,6 +78,8 @@ pub fn run() {
             commands::wallet::generate_mnemonic_cmd,
             commands::market::refresh_portfolio,
             commands::wallet::update_wallet_settings,
+            commands::wallet::save_contact,
+            commands::wallet::delete_contact,
             commands::wallet::create_wallet,
             commands::wallet::import_wallet,
             commands::wallet::unlock_wallet,
