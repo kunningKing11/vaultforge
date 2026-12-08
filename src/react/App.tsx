@@ -1,4 +1,5 @@
 import type { ThemeVars } from "@coinbase/cds-common/core/theme";
+import { Banner } from "@coinbase/cds-web/banner";
 import { Button } from "@coinbase/cds-web/buttons";
 import { ContentCard } from "@coinbase/cds-web/cards/ContentCard";
 import { ListCell } from "@coinbase/cds-web/cells/ListCell";
@@ -101,6 +102,7 @@ import { type CctpRunner } from "./BridgeView";
 import { CdsSelect } from "./CdsSelect";
 import { acceptDisclaimer, hasAcceptedDisclaimer } from "./disclaimer";
 import { ExplorerLink } from "./ExplorerLink";
+import { lowGasWarnings } from "./lowGas";
 import {
   addressForNetwork,
   applyTransactionObservations,
@@ -2319,6 +2321,7 @@ function DashboardView({
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
   const assets = assetGroups(wallet.assets, collapse, wallet.hideBelowUsd);
+  const gasWarnings = lowGasWarnings(wallet.assets);
   const totalUsd = assets.reduce((sum, group) => sum + group.valueUsd, 0);
   const change = portfolioChange(wallet.assets);
   return (
@@ -2362,7 +2365,12 @@ function DashboardView({
               <div className="asset-scroll" data-horizontal-scroll>
                 <HStack gap={2}>
                   {assets.map((asset) => (
-                    <AssetCard group={asset} key={asset.id} wallet={wallet} />
+                    <AssetCard
+                      gasWarnings={gasWarnings}
+                      group={asset}
+                      key={asset.id}
+                      wallet={wallet}
+                    />
                   ))}
                 </HStack>
               </div>
@@ -2487,6 +2495,7 @@ function SendForm({
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
   const selectedAssetId = assetKey(draft);
+  const gasWarning = lowGasWarnings(wallet.assets).get(draft.network);
   const availableNetworks = sortNetworksForSelection(wallet.enabledNetworks, wallet.assets);
   const availableAssets = sortAssetsForSelection(
     wallet.assets.filter((asset) => asset.network === draft.network),
@@ -2535,6 +2544,11 @@ function SendForm({
             style={{ width: "100%" }}
             value={draft.network}
           />
+          {gasWarning && (
+            <Banner showDismiss={false} startIcon="warning" variant="warning">
+              {gasWarning}
+            </Banner>
+          )}
           <Grid
             gap={2}
             templateColumns="minmax(0, 1fr) minmax(0, min(220px, calc((100% - var(--space-2)) / 2)))"
@@ -2877,6 +2891,7 @@ function AssetsView({
       ? wallet.assets
       : wallet.assets.filter((asset) => selectedChains.includes(asset.network));
   const assets = assetGroups(filteredAssets, collapse, wallet.hideBelowUsd);
+  const gasWarnings = lowGasWarnings(wallet.assets);
   const totalPages = Math.max(1, Math.ceil(assets.length / pageSize));
   const visiblePage = Math.min(currentPage, totalPages);
   const pageStart = (visiblePage - 1) * pageSize;
@@ -2963,7 +2978,7 @@ function AssetsView({
       <HiddenAssetsNote cutoff={wallet.hideBelowUsd} />
       <Grid className="assets-grid" columnMin="280px" gap={2}>
         {visibleAssets.map((asset) => (
-          <AssetCard group={asset} key={asset.id} wallet={wallet} />
+          <AssetCard gasWarnings={gasWarnings} group={asset} key={asset.id} wallet={wallet} />
         ))}
         {assets.length === 0 && (
           <EmptyState
@@ -3323,15 +3338,19 @@ function DeleteWalletDialog({
 }
 
 function AssetCard({
+  gasWarnings,
   group,
   wallet,
 }: {
+  gasWarnings: ReadonlyMap<NetworkId, string>;
   group: AssetGroup;
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
   const asset = group.asset;
   const chains = assetGroupChains(group);
   const grouped = chains.length > 1;
+  const chainWarnings = chains.flatMap(({ asset }) => gasWarnings.get(asset.network) ?? []);
+  const gasWarning = chainWarnings.join(" ");
   const valueUsd = group.valueUsd;
   const totalUsd = wallet.assets.reduce((sum, item) => sum + assetValueUsd(item), 0);
   const allocation = totalUsd ? (valueUsd / totalUsd) * 100 : 0;
@@ -3339,7 +3358,7 @@ function AssetCard({
     <ContentCard
       background="bgSecondary"
       borderRadius={300}
-      tabIndex={grouped ? 0 : undefined}
+      tabIndex={grouped || gasWarning ? 0 : undefined}
       className="asset-card"
       gap={2}
       minWidth="0"
@@ -3375,14 +3394,19 @@ function AssetCard({
             {displayAssetSymbol(asset, wallet)}
           </Text>
         </HStack>
-        <Text
-          color={asset.change_24h >= 0 ? "fgPositive" : "fgNegative"}
-          font="label2"
-          style={{ flexShrink: 0, whiteSpace: "nowrap" }}
-        >
-          {asset.change_24h >= 0 ? "+" : ""}
-          {asset.change_24h.toFixed(2)}%
-        </Text>
+        <HStack alignItems="center" gap={1} flexShrink={0}>
+          <Text
+            color={asset.change_24h >= 0 ? "fgPositive" : "fgNegative"}
+            font="label2"
+            style={{ flexShrink: 0, whiteSpace: "nowrap" }}
+          >
+            {asset.change_24h >= 0 ? "+" : ""}
+            {asset.change_24h.toFixed(2)}%
+          </Text>
+          {gasWarning && (
+            <Icon accessibilityLabel={gasWarning} color="fgWarning" name="warning" size="s" />
+          )}
+        </HStack>
       </HStack>
       <Text color="fgMuted" font="body" overflow="truncate" style={{ width: "100%" }}>
         {asset.name} on{" "}
@@ -3431,6 +3455,11 @@ function AssetCard({
                         <SelectionIcon src={chainIconPath(chain.asset.network)} />
                         <Text font="label2">{networkDisplayName(chain.asset.network)}</Text>
                       </HStack>
+                      {gasWarnings.has(chain.asset.network) && (
+                        <Text color="fgWarning" font="label2">
+                          {gasWarnings.get(chain.asset.network)}
+                        </Text>
+                      )}
                       <Text font="body">
                         {formatWei(chain.asset.balance, chain.asset.decimals)}{" "}
                         {displayAssetSymbol(chain.asset, wallet)}
@@ -3448,6 +3477,10 @@ function AssetCard({
             </VStack>
           }
         >
+          {card}
+        </Tooltip>
+      ) : gasWarning ? (
+        <Tooltip content={gasWarning} invertColorScheme={false}>
           {card}
         </Tooltip>
       ) : (
