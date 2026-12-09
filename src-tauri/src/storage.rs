@@ -1,5 +1,5 @@
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
-use argon2::Argon2;
+use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
@@ -273,7 +273,10 @@ pub(crate) fn derive_storage_key(
         salt
     });
     let mut key = [0u8; 32];
-    Argon2::default()
+    // Existing wallet files use the Argon2id v19 parameters from Argon2 0.5.
+    let params =
+        Params::new(19 * 1024, 2, 1, None).map_err(|_| "Invalid wallet encryption parameters")?;
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(wallet_password.as_bytes(), &salt, &mut key)
         .map_err(|_| "Failed to derive wallet encryption key")?;
     Ok((key, salt))

@@ -13,6 +13,16 @@ use crate::tests::{sample_attempt, sample_operation, starter_assets};
 use crate::tx::tx_status::{Execution, Finality, TxStatus};
 
 #[test]
+fn derives_existing_wallet_key_from_legacy_parameters() {
+    let (key, _) =
+        derive_storage_key("correct horse battery staple", Some(b"0123456789abcdef")).unwrap();
+    assert_eq!(
+        hex::encode(key),
+        "832e52b959b967b570ee4781f6c7bda7ced019ca266ac781fd2d94d4e853b0cd"
+    );
+}
+
+#[test]
 fn derives_same_key_with_same_salt() {
     let (key, salt) = derive_storage_key("correct horse battery staple", None).unwrap();
     let (same_key, same_salt) =
