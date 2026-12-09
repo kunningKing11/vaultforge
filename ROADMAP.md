@@ -18,7 +18,9 @@ The below items are the priorities for this project and an item will probably ge
     - [x] signing
     - [x] broadcast
     - [x] status polling
+    - [x] standard recipient validation (P2PKH, P2SH, P2WPKH, P2WSH, P2TR)
     - [x] BIP84 receive/change account scanning
+    - [x] durable signed attempts and restart reconciliation
     - [ ] additional owned-address types:
       - [ ] BIP44
       - [ ] BIP49

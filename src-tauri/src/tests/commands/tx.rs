@@ -68,6 +68,51 @@ fn test_runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
+fn bitcoin_native_send_is_persisted_before_broadcast() {
+    let directory = send_directory("bitcoin-durable-send");
+    let state = send_state(directory.join("wallet.json"));
+    let first = signed_send(
+        "bitcoin",
+        "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+        "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
+        "utxo",
+        "0xhash1",
+    );
+    let (operation_id, raw) = prepare_durable_send(&state, &first, None).unwrap().unwrap();
+    assert_eq!(raw, "raw-0xhash1");
+
+    {
+        let guard = state.lock().unwrap();
+        let operation = guard
+            .wallet
+            .as_ref()
+            .unwrap()
+            .operations
+            .iter()
+            .find(|operation| operation.id == operation_id)
+            .unwrap();
+        assert_eq!(operation.kind, OperationKind::Send);
+        assert_eq!(operation.source_asset.network, "bitcoin");
+        assert_eq!(operation.attempts[0].status, TransactionStatus::Signed);
+        assert_eq!(operation.attempts[0].raw_tx.as_deref(), Some("raw-0xhash1"));
+        assert_eq!(
+            operation.attempts[0].nonce_or_sequence.as_deref(),
+            Some("utxo")
+        );
+    }
+
+    let second = signed_send(
+        "bitcoin",
+        "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+        "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+        "utxo",
+        "0xhash2",
+    );
+    assert!(prepare_durable_send(&state, &second, None).is_err());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn cancel_marks_durable_send_failed_and_ignores_submitted_attempts() {
     let directory = send_directory("send-cancel");
     let state = send_state(directory.join("wallet.json"));

@@ -151,8 +151,8 @@ fn is_unresolved_send(operation: &Operation, network: &str, from: &str) -> bool 
 
 /// Creates the durable send record and persists its signed attempt before the
 /// first broadcast, returning the operation id and the bytes to broadcast.
-/// Bitcoin native sends are not recorded here yet; unsupported routes are also
-/// left to the broadcast match to reject without leaving a stuck record.
+/// Unsupported routes are left to the broadcast match to reject without
+/// leaving a stuck record.
 fn prepare_durable_send(
     state: &Mutex<AppState>,
     signed: &SignedTransaction,
@@ -166,7 +166,7 @@ fn prepare_durable_send(
     }
     let supported = evm_config_by_id(&signed.network).is_some()
         || signed.network == "solana"
-        || matches!(signed.network.as_str(), "tron" | "xrpl");
+        || matches!(signed.network.as_str(), "bitcoin" | "tron" | "xrpl");
     if !supported {
         return Ok(None);
     }
@@ -906,8 +906,8 @@ pub(crate) fn cancel_signed_transaction(
         mark_send_cancelled(&mut state, &network, &from, &nonce)?;
         return Ok(());
     }
-    // Non-EVM sends are recorded only once submission is authorized, so there
-    // is nothing to release here yet; treat cancellation as a no-op.
+    // Non-EVM sends have no account nonce to release. Mark an unsubmitted
+    // signed attempt failed so recovery does not keep blocking new sends.
     mark_send_cancelled(&mut state, &network, &from, &nonce)?;
     Ok(())
 }
