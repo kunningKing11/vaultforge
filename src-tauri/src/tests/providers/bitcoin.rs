@@ -99,6 +99,50 @@ fn bitcoin_history_marks_a_spent_address_as_used() {
 }
 
 #[test]
+fn bitcoin_next_change_address_skips_used_indices() {
+    let account = BitcoinAccount::from_mnemonic(MNEMONIC, "").unwrap();
+    let external_used = account
+        .derive_address(BitcoinKeyOrigin::external(7))
+        .unwrap();
+    let used_zero = account.derive_address(BitcoinKeyOrigin::change(0)).unwrap();
+    let unused_one = account.derive_address(BitcoinKeyOrigin::change(1)).unwrap();
+    let used_two = account.derive_address(BitcoinKeyOrigin::change(2)).unwrap();
+    let fresh_three = account.derive_address(BitcoinKeyOrigin::change(3)).unwrap();
+    let snapshot = BitcoinAccountSnapshot {
+        account,
+        addresses: vec![
+            BitcoinAddressSnapshot {
+                derived: external_used,
+                balance: 0,
+                used: true,
+            },
+            BitcoinAddressSnapshot {
+                derived: used_zero,
+                balance: 0,
+                used: true,
+            },
+            BitcoinAddressSnapshot {
+                derived: unused_one,
+                balance: 0,
+                used: false,
+            },
+            BitcoinAddressSnapshot {
+                derived: used_two,
+                balance: 0,
+                used: true,
+            },
+            BitcoinAddressSnapshot {
+                derived: fresh_three.clone(),
+                balance: 0,
+                used: false,
+            },
+        ],
+    };
+
+    assert_eq!(snapshot.next_change_address(), Some(&fresh_three));
+}
+
+#[test]
 fn finalizes_bitcoin_at_six_confirmations_only_on_the_best_chain() {
     let observation = parse_bitcoin_tx_observation(
         &serde_json::json!({"confirmed":true,"block_height":42,"block_hash":"ab".repeat(32)}),

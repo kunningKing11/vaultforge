@@ -5,6 +5,47 @@ use crate::derivation::{
 };
 use crate::providers::bitcoin::BitcoinUtxo;
 use crate::tests::{BITCOIN_TEST_MNEMONIC, bitcoin_test_owner, bitcoin_test_utxo};
+use bitcoin::{Address, Network, Transaction, consensus};
+use std::str::FromStr;
+
+#[test]
+fn bitcoin_change_output_uses_change_branch() {
+    let account = BitcoinAccount::from_mnemonic(BITCOIN_TEST_MNEMONIC, "").unwrap();
+    let from = account.primary_address().unwrap();
+    let change = account.derive_address(BitcoinKeyOrigin::change(3)).unwrap();
+    let utxos = vec![bitcoin_test_utxo(
+        1,
+        50_000,
+        true,
+        BitcoinKeyOrigin::external(0),
+    )];
+    let signed = bitcoin_signed_transfer(
+        BITCOIN_TEST_MNEMONIC,
+        "",
+        &from.address,
+        "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+        10_000,
+        &utxos,
+        2,
+        &change,
+    )
+    .unwrap();
+
+    let tx: Transaction = consensus::deserialize(&hex::decode(signed.raw_tx_hex).unwrap()).unwrap();
+    let change_script = Address::from_str(&change.address)
+        .unwrap()
+        .require_network(Network::Bitcoin)
+        .unwrap()
+        .script_pubkey();
+    let receive_script = Address::from_str(&from.address)
+        .unwrap()
+        .require_network(Network::Bitcoin)
+        .unwrap()
+        .script_pubkey();
+    assert_eq!(tx.output.len(), 2);
+    assert_eq!(tx.output[1].script_pubkey, change_script);
+    assert_ne!(tx.output[1].script_pubkey, receive_script);
+}
 
 #[test]
 fn bitcoin_coin_selection_handles_no_change_and_segwit_dust() {

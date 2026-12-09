@@ -70,6 +70,25 @@ impl BitcoinAccountSnapshot {
             .map(|item| &item.derived)
     }
 
+    /// Returns the first unused change address after the highest used change
+    /// index, so spending never reuses a change address.
+    pub(crate) fn next_change_address(&self) -> Option<&BitcoinDerivedAddress> {
+        let next_index = match self
+            .addresses
+            .iter()
+            .filter(|item| item.derived.origin.branch == BitcoinBranch::Change && item.used)
+            .map(|item| item.derived.origin.index)
+            .max()
+        {
+            Some(index) => index.checked_add(1)?,
+            None => 0,
+        };
+        self.addresses
+            .iter()
+            .find(|item| item.derived.origin == BitcoinKeyOrigin::change(next_index) && !item.used)
+            .map(|item| &item.derived)
+    }
+
     fn used_addresses(&self) -> impl Iterator<Item = &BitcoinDerivedAddress> {
         self.addresses
             .iter()
@@ -487,7 +506,10 @@ pub(crate) async fn sign_bitcoin_transfer(
     let account = scan_bitcoin_account(client, account.account()).await?;
     let utxos = fetch_bitcoin_account_utxos(client, &account).await?;
     let fee_rate = fetch_bitcoin_fee_rate(client).await?;
-    let change_destination = account.account().primary_address()?;
+    let change_destination = account
+        .next_change_address()
+        .ok_or_else(|| "Bitcoin change address is unavailable".to_string())?
+        .clone();
     bitcoin_signed_transfer(
         mnemonic,
         bip39_passphrase,
