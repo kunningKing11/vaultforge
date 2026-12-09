@@ -11,6 +11,10 @@ on:
         description: "Release highlights"
         required: true
         type: string
+      release_next:
+        description: "What's next?"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -81,17 +85,19 @@ jobs:
           echo "previous_tag=${previous_tag}" >> "$GITHUB_OUTPUT"
 
   release-inputs:
-    name: Print release comment and highlights
+    name: Print release comment, highlights, and next steps
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Print release comment and highlights
+      - name: Print release comment, highlights, and next steps
         env:
           RELEASE_COMMENT: ${{ inputs.release_comment }}
           RELEASE_HIGHLIGHTS: ${{ inputs.release_highlights }}
+          RELEASE_NEXT: ${{ inputs.release_next }}
         run: |
           printf 'Release comment:\n%s\n\n' "${RELEASE_COMMENT}"
-          printf 'Release highlights:\n%s\n' "${RELEASE_HIGHLIGHTS}"
+          printf 'Release highlights:\n%s\n\n' "${RELEASE_HIGHLIGHTS}"
+          printf "What's next:\n%s\n" "${RELEASE_NEXT}"
 
   build:
     name: Build ${{ matrix.name }}
@@ -252,6 +258,7 @@ jobs:
         env:
           RELEASE_COMMENT: ${{ inputs.release_comment }}
           RELEASE_HIGHLIGHTS: ${{ inputs.release_highlights }}
+          RELEASE_NEXT: ${{ inputs.release_next }}
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
           PREVIOUS_TAG: ${{ needs.preflight.outputs.previous_tag }}
         run: |
@@ -290,6 +297,10 @@ jobs:
             printf 'Current total lines of code: %s (%s since the previous release)\n\n' "${current_lines}" "${line_change}"
 
             printf '### Release Highlights:\n\n%s\n\n' "${RELEASE_HIGHLIGHTS}"
+
+            if [ -n "${RELEASE_NEXT}" ]; then
+              printf "### What's next?\n\n%s\n\n" "${RELEASE_NEXT}"
+            fi
 
             if [ -n "${previous_tag}" ]; then
               range="${previous_tag}..HEAD"
