@@ -133,6 +133,7 @@ import {
   type WalletState,
 } from "./model";
 import { PasswordInput } from "./PasswordInput";
+import { PortfolioAllocation } from "./PortfolioAllocation";
 import { RecipientField } from "./RecipientField";
 import { RelativeTime } from "./RelativeTime";
 import { SelectionIcon } from "./SelectionIcon";
@@ -2492,6 +2493,12 @@ function DashboardView({
             />
           )}
         </ContentCard>
+        <PortfolioAllocation
+          fiatCurrency={wallet.fiatCurrency}
+          groups={assets}
+          usdExchangeRate={wallet.usdExchangeRate}
+          useCryptoSymbols={wallet.useCryptoSymbols}
+        />
         <ContentCard background="bgElevation1" borderRadius={400} gap={2} padding={3}>
           <HStack className="dashboard-activity-header" justifyContent="space-between">
             <Text as="h2" font="title2">
