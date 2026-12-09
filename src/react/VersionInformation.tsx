@@ -1,5 +1,4 @@
 import { Button } from "@coinbase/cds-web/buttons";
-import { Icon } from "@coinbase/cds-web/icons/Icon";
 import { VStack } from "@coinbase/cds-web/layout";
 import { Modal, ModalBody, ModalHeader, PopoverPanel } from "@coinbase/cds-web/overlays";
 import { useToast } from "@coinbase/cds-web/overlays/useToast";
@@ -78,7 +77,7 @@ export function VersionInformation() {
               className="version-repository-button"
               rel="noopener noreferrer"
               size="s"
-              start={<Icon aria-hidden="true" name="gitHubLogo" size="s" />}
+              startIcon="gitHubLogo"
               target="_blank"
               variant="secondary"
             >

@@ -1310,9 +1310,9 @@ function LockedView({
         padding={4}
         width="100%"
       >
-        <VStack alignItems="center" gap={1}>
+        <VStack alignItems="center" color="fgMuted" gap={1}>
           <LegacyIcon size="l" svg={lockIcon} />
-          <Text color="fgMuted" font="label2">
+          <Text color="currentColor" font="label2">
             Wallet locked
           </Text>
           <Text as="h1" font="title1">
@@ -2248,9 +2248,9 @@ function TopBar({
             {wallet.name}
           </Text>
           {status && (
-            <HStack alignItems="center" gap={1}>
-              {isOffline && <Icon aria-hidden="true" name="noWifi" size="s" />}
-              <Text color="fgMuted" font="body" role="status">
+            <HStack alignItems="center" color="fgMuted" gap={1}>
+              {isOffline && <Icon aria-hidden="true" color="currentColor" name="noWifi" size="s" />}
+              <Text color="currentColor" font="body" role="status">
                 {status}
               </Text>
             </HStack>
@@ -2393,14 +2393,14 @@ function formatUsdCutoff(value: number) {
 function HiddenAssetsNote({ cutoff }: { cutoff: number }) {
   const formatted = formatUsdCutoff(cutoff);
   return (
-    <HStack alignItems="center" gap={1}>
-      <Text color="fgMuted" font="label1">
+    <HStack alignItems="center" color="fgMuted" gap={1}>
+      <Text color="currentColor" font="label1">
         Why am I not seeing all my assets?
       </Text>
       <Tooltip
         content={`Assets worth less than ${formatted} in your portfolio are hidden. You can change this at any time in settings.`}
       >
-        <Icon name="info" size="s" />
+        <Icon color="currentColor" name="info" size="s" tabIndex={0} />
       </Tooltip>
     </HStack>
   );
@@ -2660,8 +2660,16 @@ function SendForm({
             value={draft.network}
           />
           {gasWarning && (
-            <Banner showDismiss={false} startIcon="warning" variant="warning">
-              {gasWarning}
+            <Banner
+              color="fgWarning"
+              showDismiss={false}
+              startIcon="warning"
+              startIconColor="currentColor"
+              variant="warning"
+            >
+              <Text color="currentColor" font="label2">
+                {gasWarning}
+              </Text>
             </Banner>
           )}
           <Grid
@@ -3091,7 +3099,7 @@ function AssetsView({
               compact
               shortcut="O"
               shortcutLabel="Filter assets"
-              start={<Icon name="filter" size="s" />}
+              startIcon="filter"
               variant="secondary"
             >
               Filter
@@ -3688,14 +3696,14 @@ function ActivityRow({
       }
       innerSpacing={{ paddingX: 2, paddingY: 1.5 }}
       media={
-        <Box background="bgSecondary" borderRadius={200} padding={1}>
+        <Box background="bgSecondary" borderRadius={200} color="fg" padding={1}>
           {walletActivityKinds.has(item.kind) ? (
             <LegacyIcon svg={walletIcon} />
           ) : (
             <Icon
               active={active}
               aria-hidden="true"
-              color={transaction ? "fgPrimary" : "fg"}
+              color="currentColor"
               name={activityIcons.get(item.kind) ?? "activity"}
               size="m"
             />

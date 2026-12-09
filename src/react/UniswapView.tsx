@@ -459,7 +459,7 @@ export function UniswapView({
               onClick={getQuote}
             >
               <HStack alignItems="center" gap={1} justifyContent="center">
-                <Icon aria-hidden="true" color="fg" name="refresh" size="s" />
+                <Icon aria-hidden="true" color="currentColor" name="refresh" size="s" />
                 <span>Refresh quote - </span>
                 <AnimatedNumber
                   ariaLive="off"
