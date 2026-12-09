@@ -1,6 +1,7 @@
-use bech32::{self, Bech32, Hrp, hrp, segwit};
+use bech32::{self, Bech32, Hrp};
 use bip32::{ChildNumber, DerivationPath, XPrv, XPub};
 use bip39::{Language, Mnemonic};
+use bitcoin::{Address, CompressedPublicKey, Network};
 use ed25519_dalek::SigningKey as DalekSigningKey;
 use hmac::{Hmac, KeyInit, Mac};
 use k256::ecdsa::SigningKey;
@@ -418,9 +419,14 @@ fn bitcoin_bech32_address_from_public_key(
     public_key: &[u8],
     is_testnet: bool,
 ) -> Result<String, String> {
-    let hashed = <Ripemd160 as RipemdDigest>::digest(<Sha256 as Sha2Digest>::digest(public_key));
-    let hrp = if is_testnet { hrp::TB } else { hrp::BC };
-    segwit::encode_v0(hrp, &hashed).map_err(|_| "Failed to encode address".to_string())
+    let public_key = CompressedPublicKey::from_slice(public_key)
+        .map_err(|_| "Invalid Bitcoin public key".to_string())?;
+    let network = if is_testnet {
+        Network::Testnet
+    } else {
+        Network::Bitcoin
+    };
+    Ok(Address::p2wpkh(&public_key, network).to_string())
 }
 
 pub(crate) fn zcash_transparent_address(

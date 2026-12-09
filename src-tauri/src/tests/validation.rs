@@ -7,6 +7,27 @@ use crate::address::evm::validate_address as validate_evm_address;
 use crate::dto::{Asset, FiatCurrency, Wallet};
 
 #[test]
+fn accepts_standard_bitcoin_recipients_and_rejects_wrong_network() {
+    for address in [
+        "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
+        "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy",
+        "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+        "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3",
+        "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
+    ] {
+        assert!(
+            validate_address_for_network(address, "bitcoin").is_ok(),
+            "expected {address} to be accepted"
+        );
+    }
+    assert!(
+        validate_address_for_network("tb1qfm5q7m0s5p8fyj5h6q8w9zqv0cq7cx8xg42n94", "bitcoin")
+            .is_err()
+    );
+    assert!(validate_address_for_network("mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "bitcoin").is_err());
+}
+
+#[test]
 fn evm_transfer_validation_does_not_reject_using_cached_balances() {
     let mut wallet = Wallet {
         name: "Test Wallet".to_string(),
@@ -102,19 +123,6 @@ fn injective_requires_the_standard_bech32_account_encoding() {
     assert!(validate_address_for_network(&bech32m, "injective").is_err());
     assert!(
         validate_address_for_network("inj1m6kmamcpqgpsgpgxquyqjyq3zgf3g9gkzz8lqn", "injective")
-            .is_ok()
-    );
-}
-
-#[test]
-fn rejects_wrong_network_and_unsupported_bitcoin_recipients() {
-    assert!(
-        validate_address_for_network("tb1qfm5q7m0s5p8fyj5h6q8w9zqv0cq7cx8xg42n94", "bitcoin")
-            .is_err()
-    );
-    assert!(validate_address_for_network("mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "bitcoin").is_err());
-    assert!(
-        validate_address_for_network("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", "bitcoin")
             .is_ok()
     );
 }
