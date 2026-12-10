@@ -484,7 +484,6 @@ textarea {
   }
 
   .main {
-    display: block;
     height: auto;
     overflow: visible;
   }

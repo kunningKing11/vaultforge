@@ -56,7 +56,9 @@ export function SwapRoutePreview({ route }: { route: SwapRouteNode[] }) {
                 </Box>
               </Box>
               <VStack>
-                <Text font="label1">{node.symbol}</Text>
+                <Text font="label1">
+                  {node.symbol} on {networkById(node.network)?.name ?? node.network}
+                </Text>
                 {node.pool_fee !== null && (
                   <Text font="caption" textTransform="none" color="fgMuted">
                     {node.pool_fee / 10000}% pool fee

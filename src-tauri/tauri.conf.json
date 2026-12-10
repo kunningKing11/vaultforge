@@ -15,8 +15,8 @@
         "title": "VaultForge Wallet",
         "width": 1280,
         "height": 900,
-        "minWidth": 380,
-        "minHeight": 600,
+        "minWidth": 420,
+        "minHeight": 640,
         "zoomHotkeysEnabled": false
       }
     ],

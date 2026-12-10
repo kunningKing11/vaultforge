@@ -130,6 +130,23 @@ function render(
 }
 
 describe("Uniswap screen", () => {
+  test("distinguishes identical tickers and contract addresses across chains in the route", () => {
+    const value = controller();
+    const token = { symbol: "USDC", token_address: quote.token_in, pool_fee: null, via: null };
+    value.quote = {
+      ...quote,
+      destination_network: "ethereum",
+      token_out: quote.token_in,
+      route: [
+        { ...token, network: "base" },
+        { ...token, network: "ethereum" },
+      ],
+    };
+    value.quotes = [value.quote];
+    const html = render(value);
+    expect(html).toContain("USDC on Base");
+    expect(html).toContain("USDC on Ethereum");
+  });
   test("shows Jupiter percentages and USD input-based estimates for each route and selected quote", () => {
     const choices = assets.map((asset, index) => ({
       ...asset,

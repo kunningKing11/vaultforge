@@ -97,8 +97,7 @@ export function UniswapView({
     networks.find((candidate) => candidate.id === selectedNetwork)?.id ??
     (preset ? undefined : networks[0]?.id);
   const tokens = sortAssetsForSelection(assets.filter((asset) => asset.network === network));
-  const from =
-    tokens.find((asset) => assetKey(asset) === input) ?? (preset ? undefined : tokens[0]);
+  const from = input ? tokens.find((asset) => assetKey(asset) === input) : tokens[0];
   const destination =
     networks.find((candidate) => candidate.id === destinationChoice)?.id ?? network;
   const outputs = sortAssetsForSelection(
@@ -106,17 +105,24 @@ export function UniswapView({
       (asset) => asset.network === destination && assetKey(asset) !== (from ? assetKey(from) : ""),
     ),
   );
-  const to =
-    outputs.find((asset) => assetKey(asset) === output) ?? (preset ? undefined : outputs[0]);
+  const to = output ? outputs.find((asset) => assetKey(asset) === output) : outputs[0];
   const amount =
     preset && from ? formatWei(preset.amount_base_units, from.decimals, from.decimals) : formAmount;
   const locked = busy || Boolean(preset);
-  const options = (choices: Asset[]) =>
-    choices.map((asset) => ({
+  const options = (choices: Asset[]) => {
+    const labels = choices.map(
+      (asset) =>
+        `${cryptoDisplaySymbol(asset.symbol, asset.unicode_symbol, useCryptoSymbols)} - ${asset.name}`,
+    );
+    return choices.map((asset, index) => ({
       value: assetKey(asset),
       icon: assetIconPath(asset),
-      label: `${cryptoDisplaySymbol(asset.symbol, asset.unicode_symbol, useCryptoSymbols)} - ${asset.name}`,
+      label:
+        labels.indexOf(labels[index]) === labels.lastIndexOf(labels[index])
+          ? labels[index]
+          : `${labels[index]} (${asset.token_address ?? "native"})`,
     }));
+  };
   const fromKey = from ? assetKey(from) : "";
   const toKey = to ? assetKey(to) : "";
   useEffect(() => {
@@ -224,11 +230,7 @@ export function UniswapView({
     (asset) => asset.network === network && asset.token_address == null,
   );
   const quoteOutput = quote
-    ? assets.find(
-        (asset) =>
-          assetKey(asset) ===
-          assetKey({ network: quote.destination_network, token_address: quote.token_out }),
-      )
+    ? assetForSwapToken(assets, quote.destination_network, quote.token_out)
     : undefined;
   const quoteNative = quote
     ? assets.find((asset) => asset.network === quote.network && asset.token_address == null)
@@ -649,6 +651,8 @@ export function UniswapView({
         .filter((operation) => !operation.terminal)
         .reverse()
         .map((operation) => {
+          const operationDestination =
+            operation.terms.relay?.destination_network ?? operation.network;
           const prepared =
             controller.review?.operation_id === operation.id
               ? controller.review
@@ -674,7 +678,10 @@ export function UniswapView({
                   operation.terms.input_decimals,
                   operation.terms.input_decimals,
                 )}{" "}
-                {operation.terms.input_symbol} → {operation.terms.output_symbol}
+                {operation.terms.input_symbol} on{" "}
+                {networkById(operation.network)?.name ?? operation.network} →{" "}
+                {operation.terms.output_symbol} on{" "}
+                {networkById(operationDestination)?.name ?? operationDestination}
               </Text>
               <Text font="body">
                 Minimum received:{" "}
@@ -687,14 +694,7 @@ export function UniswapView({
               </Text>
               <SwapFiatValue
                 baseUnits={operation.terms.minimum_received}
-                asset={assets.find(
-                  (asset) =>
-                    assetKey(asset) ===
-                    assetKey({
-                      network: operation.terms.relay?.destination_network ?? operation.network,
-                      token_address: operation.token_out,
-                    }),
-                )}
+                asset={assetForSwapToken(assets, operationDestination, operation.token_out)}
                 currency={fiatCurrency}
                 rate={usdExchangeRate}
               />
