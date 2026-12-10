@@ -7,8 +7,9 @@ use crate::providers::http::{
 };
 use crate::registry::{NetworkConfig, network_by_id};
 use crate::tx::bitcoin::{
-    BitcoinSignedTransfer, bitcoin_auto_utxo_count, bitcoin_min_utxo_count,
-    bitcoin_selection_terms, bitcoin_signed_transfer, bitcoin_spendable_utxos,
+    BitcoinSignedTransfer, bitcoin_auto_utxo_count, bitcoin_estimated_vbytes,
+    bitcoin_min_utxo_count, bitcoin_selection_terms, bitcoin_signed_transfer,
+    bitcoin_spendable_utxos,
 };
 use crate::tx::tx_status::{Execution, Finality, TxStatus, legacy_tx_status};
 use std::collections::{HashSet, VecDeque};
@@ -545,6 +546,13 @@ pub(crate) async fn preview_bitcoin_send(
     })?;
     let total_utxos = u32::try_from(spendable.len())
         .map_err(|_| "Bitcoin UTXO count is too large".to_string())?;
+    let max_send_sats = if spendable.is_empty() {
+        0
+    } else {
+        bitcoin_estimated_vbytes(spendable.len(), 1)
+            .checked_mul(fee_rate)
+            .map_or(0, |fee| balance_sats.saturating_sub(fee))
+    };
 
     if amount_sats == 0 || spendable.is_empty() {
         return Ok(BitcoinSendPreview {
@@ -553,6 +561,7 @@ pub(crate) async fn preview_bitcoin_send(
             minimum_utxos: 0,
             auto_utxos: 0,
             balance_sats: balance_sats.to_string(),
+            max_send_sats: max_send_sats.to_string(),
             options: vec![],
         });
     }
@@ -589,6 +598,7 @@ pub(crate) async fn preview_bitcoin_send(
         auto_utxos: u32::try_from(auto)
             .map_err(|_| "Bitcoin UTXO count is too large".to_string())?,
         balance_sats: balance_sats.to_string(),
+        max_send_sats: max_send_sats.to_string(),
         options,
     })
 }

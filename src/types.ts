@@ -127,6 +127,7 @@ export type BitcoinSendPreview = {
   minimumUtxos: number;
   autoUtxos: number;
   balanceSats: string;
+  maxSendSats: string;
   options: BitcoinUtxoOption[];
 };
 

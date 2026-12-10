@@ -2,7 +2,7 @@ import { Button } from "@coinbase/cds-web/buttons";
 import { ContentCard } from "@coinbase/cds-web/cards/ContentCard";
 import { TextInput } from "@coinbase/cds-web/controls/TextInput";
 import { Icon } from "@coinbase/cds-web/icons/Icon";
-import { HStack, VStack } from "@coinbase/cds-web/layout";
+import { Box, HStack, VStack } from "@coinbase/cds-web/layout";
 import { Text } from "@coinbase/cds-web/typography";
 import { useEffect, useRef, useState } from "react";
 
@@ -21,6 +21,7 @@ import type {
 import { AnimatedNumber } from "./AnimatedNumber";
 import { CdsSelect } from "./CdsSelect";
 import { ExplorerLink } from "./ExplorerLink";
+import { MaxAmountButton } from "./MaxAmountButton";
 import { assetKey, sortAssetsForSelection, sortNetworksForSelection } from "./model";
 import { ShortcutButton } from "./shortcuts";
 import { slippageBasisPoints } from "./slippage";
@@ -406,26 +407,20 @@ export function UniswapView({
               options={options(outputs)}
               onChange={(value) => change(() => setOutput(value))}
             />
-            <HStack gap={2} alignItems="flex-end">
-              <VStack flexGrow={1}>
+            <HStack gap={2} alignItems="stretch">
+              <Box minWidth={0} style={{ flex: "1 1 0" }}>
                 <TextInput
                   label="Amount to spend"
                   inputMode="decimal"
                   value={amount}
                   disabled={locked}
                   onChange={(event) => change(() => setAmount(event.target.value))}
+                  width="100%"
                 />
-              </VStack>
-              <ShortcutButton
-                shortcut="M"
-                shortcutLabel="Max amount"
-                variant="secondary"
-                size="s"
-                disabled={locked || !from}
-                onClick={() => void maximum()}
-              >
-                Max
-              </ShortcutButton>
+              </Box>
+              <Box className="amount-max-control">
+                <MaxAmountButton disabled={locked || !from} onClick={() => void maximum()} />
+              </Box>
             </HStack>
             <SwapFiatValue
               baseUnits={enteredBaseUnits}

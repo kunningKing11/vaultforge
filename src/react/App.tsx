@@ -111,6 +111,7 @@ import { ContactsView } from "./ContactsView";
 import { acceptDisclaimer, hasAcceptedDisclaimer } from "./disclaimer";
 import { ExplorerLink } from "./ExplorerLink";
 import { lowGasWarnings } from "./lowGas";
+import { MaxAmountButton } from "./MaxAmountButton";
 import {
   addressForNetwork,
   applyTransactionObservations,
@@ -2625,8 +2626,10 @@ function SendForm({
     wallet.assets.filter((asset) => asset.network === draft.network),
   );
   const hasSelectedAsset = !!findAsset(availableAssets, draft);
+  const bitcoinAmountSatsValid =
+    draft.network === "bitcoin" && !draft.token_address && !!draft.amount.trim();
   let bitcoinAmountSats: string | null = null;
-  if (draft.network === "bitcoin" && !draft.token_address && draft.amount.trim()) {
+  if (bitcoinAmountSatsValid) {
     const asset = findAsset(availableAssets, draft);
     if (asset) {
       try {
@@ -2636,11 +2639,41 @@ function SendForm({
       }
     }
   }
+  const bitcoinPreview = useBitcoinSendPreview(
+    draft.network === "bitcoin" && !draft.token_address ? (bitcoinAmountSats ?? "0") : null,
+  );
+  const maxUnavailable = Boolean(
+    hasSelectedAsset && !draft.token_address && draft.network !== "bitcoin",
+  );
+  const maxDisabled =
+    !hasSelectedAsset ||
+    maxUnavailable ||
+    (draft.network === "bitcoin" &&
+      (!bitcoinPreview.preview || bitcoinPreview.preview.maxSendSats === "0"));
   const updateDraft = (update: (current: SendDraft) => SendDraft) => {
     setState((current) => ({
       ...current,
       send: { ...current.send, draft: update(current.send.draft) },
     }));
+  };
+  const applyMaxAmount = () => {
+    const asset = findAsset(availableAssets, draft);
+    if (!asset) return;
+    if (draft.network === "bitcoin" && !draft.token_address) {
+      const max = bitcoinPreview.preview?.maxSendSats;
+      if (!max || max === "0") return;
+      updateDraft((current) => ({
+        ...current,
+        amount: formatWei(max, asset.decimals, asset.decimals),
+      }));
+      return;
+    }
+    if (draft.token_address) {
+      updateDraft((current) => ({
+        ...current,
+        amount: formatWei(asset.balance, asset.decimals, asset.decimals),
+      }));
+    }
   };
   const submit: SubmitEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
@@ -2725,20 +2758,34 @@ function SendForm({
               />
             </Box>
             <Box minWidth={0} width="100%">
-              <TextInput
-                label={
-                  draft.network === "solana" && draft.token_address ? "Amount to debit" : "Amount"
-                }
-                inputMode="decimal"
-                onChange={(event) =>
-                  updateDraft((current) => ({ ...current, amount: event.target.value }))
-                }
-                required
-                value={draft.amount}
-                width="100%"
-              />
+              <HStack alignItems="stretch" gap={1} width="100%">
+                <Box minWidth={0} style={{ flex: "1 1 0" }}>
+                  <TextInput
+                    label={
+                      draft.network === "solana" && draft.token_address
+                        ? "Amount to debit"
+                        : "Amount"
+                    }
+                    inputMode="decimal"
+                    onChange={(event) =>
+                      updateDraft((current) => ({ ...current, amount: event.target.value }))
+                    }
+                    required
+                    value={draft.amount}
+                    width="100%"
+                  />
+                </Box>
+                <Box className="amount-max-control">
+                  <MaxAmountButton disabled={maxDisabled} onClick={applyMaxAmount} />
+                </Box>
+              </HStack>
             </Box>
           </Grid>
+          {maxUnavailable && (
+            <Text color="fgMuted" font="body">
+              Max is unavailable for native {draft.symbol}; the network fee must be reserved.
+            </Text>
+          )}
           {draft.network === "solana" && draft.token_address && (
             <Text color="fgMuted" font="body">
               Token transfer fees are included in this amount. Review the recipient’s net amount
@@ -2761,9 +2808,12 @@ function SendForm({
             <BitcoinUtxoPicker
               amountSats={bitcoinAmountSats}
               draft={draft}
+              error={bitcoinPreview.error}
+              loading={bitcoinPreview.loading}
               onChange={(utxoAuto, utxoCount) =>
                 updateDraft((current) => ({ ...current, utxoAuto, utxoCount }))
               }
+              preview={bitcoinPreview.preview}
             />
           )}
           {draft.network === "xrpl" && (
@@ -2800,23 +2850,13 @@ function SendForm({
   );
 }
 
-function BitcoinUtxoPicker({
-  amountSats,
-  draft,
-  onChange,
-}: {
-  amountSats: string | null;
-  draft: SendDraft;
-  onChange: (utxoAuto: boolean, utxoCount: number | null) => void;
-}) {
+function useBitcoinSendPreview(amountSats: string | null) {
   const [preview, setPreview] = useState<BitcoinSendPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
 
   useEffect(() => {
-    if (!amountSats || amountSats === "0") {
+    if (!amountSats) {
       setPreview(null);
       setLoading(false);
       setError(null);
@@ -2846,6 +2886,27 @@ function BitcoinUtxoPicker({
       clearTimeout(timer);
     };
   }, [amountSats]);
+
+  return { error, loading, preview };
+}
+
+function BitcoinUtxoPicker({
+  amountSats,
+  draft,
+  error,
+  loading,
+  onChange,
+  preview,
+}: {
+  amountSats: string | null;
+  draft: SendDraft;
+  error: string | null;
+  loading: boolean;
+  onChange: (utxoAuto: boolean, utxoCount: number | null) => void;
+  preview: BitcoinSendPreview | null;
+}) {
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   const total = preview?.totalUtxos ?? 0;
   const minimum = preview?.minimumUtxos ?? 0;

@@ -280,6 +280,7 @@ pub(crate) struct BitcoinSendPreview {
     pub(crate) minimum_utxos: u32,
     pub(crate) auto_utxos: u32,
     pub(crate) balance_sats: String,
+    pub(crate) max_send_sats: String,
     pub(crate) options: Vec<BitcoinUtxoOption>,
 }
 
