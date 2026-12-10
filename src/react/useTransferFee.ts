@@ -17,13 +17,14 @@ export function useTransferFeeEstimate({
   tokenAddress: string | null;
   to: string;
 }): { loading: boolean; preview: TransferFeePreview | null } {
-  const [preview, setPreview] = useState<TransferFeePreview | null>(null);
+  const [result, setResult] = useState<{ key: string; preview: TransferFeePreview } | null>(null);
   const [loading, setLoading] = useState(false);
   const ready = amount !== "" && amount !== "0" && to.trim() !== "" && network !== "bitcoin";
+  const key = JSON.stringify([amount, network, tokenAddress, to.trim()]);
 
   useEffect(() => {
     if (!ready) {
-      setPreview(null);
+      setResult(null);
       setLoading(false);
       return;
     }
@@ -32,11 +33,11 @@ export function useTransferFeeEstimate({
       setLoading(true);
       void walletApi
         .previewTransferFee({ amount, network, tokenAddress, to: to.trim() })
-        .then((result) => {
-          if (!cancelled) setPreview(result);
+        .then((preview) => {
+          if (!cancelled) setResult({ key, preview });
         })
         .catch(() => {
-          if (!cancelled) setPreview(null);
+          if (!cancelled) setResult(null);
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
@@ -46,7 +47,7 @@ export function useTransferFeeEstimate({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [amount, network, ready, tokenAddress, to]);
+  }, [amount, key, network, ready, tokenAddress, to]);
 
-  return { loading, preview };
+  return { loading, preview: ready && result?.key === key ? result.preview : null };
 }

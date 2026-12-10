@@ -123,6 +123,7 @@ fn state(directory: &Path) -> Mutex<AppState> {
         .into_iter()
         .map(|(token, symbol, decimals)| Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: symbol.into(),
             name: symbol.into(),
             unicode_symbol: None,

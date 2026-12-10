@@ -1,6 +1,7 @@
 use super::{
-    estimate_with_fee_headroom, evm_config_by_id, parse_evm_balance, parse_evm_fee_history,
-    parse_evm_tx_receipt, with_fee_headroom,
+    estimate_with_fee_headroom, evm_config_by_id, evm_transfer_tax_probe_amount, parse_evm_balance,
+    parse_evm_fee_history, parse_evm_simulated_transfer_tax, parse_evm_tx_receipt,
+    with_fee_headroom,
 };
 use crate::providers::evm::{EvmCallEstimate, EvmFeeEstimate};
 use crate::tx::tx_status::{Execution, Finality, legacy_tx_status};
@@ -180,6 +181,36 @@ fn parses_evm_receipt_observations_and_preserves_legacy_labels() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn parses_evm_simulated_transfer_tax_from_balance_deltas() {
+    let word = |value: u128| format!("0x{value:064x}");
+    let simulation = |after: u128| {
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "result": [{
+                "calls": [
+                    {"status": "0x1", "returnData": word(5_000_000)},
+                    {"status": "0x1", "returnData": "0x"},
+                    {"status": "0x1", "returnData": word(after)},
+                ]
+            }],
+            "id": 1
+        })
+    };
+    let tax = parse_evm_simulated_transfer_tax(&simulation(5_990_000), 1_000_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(tax.basis_points, 100);
+    assert_eq!(tax.maximum_fee, None);
+    assert!(
+        parse_evm_simulated_transfer_tax(&simulation(6_000_000), 1_000_000)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(evm_transfer_tax_probe_amount(500, 6), Some(500));
+    assert_eq!(evm_transfer_tax_probe_amount(5_000_000, 6), Some(1_000_000));
 }
 
 #[test]

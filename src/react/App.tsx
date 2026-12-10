@@ -144,6 +144,8 @@ import { SidebarAddress } from "./SidebarAddress";
 import { swapFiatValue } from "./SwapFiatValue";
 import { SwapView } from "./SwapView";
 import { vaultForgeTheme, walletComponentConfig } from "./theme";
+import { transferTaxLabels } from "./tokenTaxLabels";
+import { TokenTaxWarning } from "./TokenTaxWarning";
 import { useTransferFeeEstimate } from "./useTransferFee";
 import { type UniswapController, useUniswap } from "./useUniswap";
 import { useUtxoPreview, UtxoPicker } from "./UtxoPicker";
@@ -2882,9 +2884,22 @@ function SendForm({
             placeholder="Optional transaction memo"
             value={draft.note}
           />
-          <Button disabled={!hasSelectedAsset} loading={busy} type="submit">
-            Sign transaction
-          </Button>
+          <HStack alignItems="center" gap={2}>
+            <TokenTaxWarning
+              labels={
+                selectedSendAsset
+                  ? transferTaxLabels(
+                      selectedSendAsset,
+                      enteredBaseUnits || null,
+                      displayAssetSymbol(selectedSendAsset, wallet),
+                    )
+                  : []
+              }
+            />
+            <Button disabled={!hasSelectedAsset} loading={busy} type="submit">
+              Sign transaction
+            </Button>
+          </HStack>
         </VStack>
       </form>
     </ContentCard>
@@ -2911,6 +2926,30 @@ function SignedTransactionView({
   const feeFiat = feeAsset
     ? swapFiatValue(signed.feeAmount, feeAsset, wallet.fiatCurrency, wallet.usdExchangeRate)
     : "";
+  const signedAsset = findAsset(wallet.assets, {
+    network: signed.network,
+    token_address: signed.tokenAddress,
+  });
+  const signedFeeSchedule = signed.solanaTokenSend?.feeSchedule;
+  const signedTaxAsset = signedFeeSchedule
+    ? {
+        ...(signedAsset ?? {
+          network: signed.network,
+          token_address: signed.tokenAddress,
+          solana_token: null,
+          symbol: signed.symbol,
+          name: signed.symbol,
+          balance: signed.amount,
+          decimals: signed.decimals,
+          price_usd: 0,
+          change_24h: 0,
+        }),
+        transfer_tax: {
+          basisPoints: signedFeeSchedule.basisPoints,
+          maximumFee: signedFeeSchedule.maximumFee,
+        },
+      }
+    : signedAsset;
   return (
     <ContentCard background="bgElevation1" borderRadius={400} gap={3} maxWidth="960px" padding={4}>
       <VStack gap={1}>
@@ -2961,7 +3000,14 @@ function SignedTransactionView({
       </Grid>
       <Detail label="Payload hash" mono value={signed.payloadHash} />
       <Detail label="Signature" mono value={signed.signature} />
-      <HStack flexWrap="wrap" gap={2}>
+      <HStack alignItems="center" flexWrap="wrap" gap={2}>
+        <TokenTaxWarning
+          labels={transferTaxLabels(
+            signedTaxAsset,
+            signed.amount,
+            displaySymbolForSigned(signed, wallet),
+          )}
+        />
         <Button loading={busy} onClick={() => void onBroadcast()}>
           Broadcast signed transaction
         </Button>

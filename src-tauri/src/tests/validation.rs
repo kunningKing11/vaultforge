@@ -41,6 +41,7 @@ fn evm_transfer_validation_does_not_reject_using_cached_balances() {
         assets: vec![
             Asset {
                 solana_token: None,
+                transfer_tax: None,
                 symbol: "ETH".to_string(),
                 unicode_symbol: None,
                 name: "Ether".to_string(),
@@ -53,6 +54,7 @@ fn evm_transfer_validation_does_not_reject_using_cached_balances() {
             },
             Asset {
                 solana_token: None,
+                transfer_tax: None,
                 symbol: "USDC".to_string(),
                 unicode_symbol: None,
                 name: "USD Coin".to_string(),
@@ -141,6 +143,7 @@ fn token_transfer_validation_uses_contract_or_mint_identity() {
         assets: vec![
             Asset {
                 solana_token: None,
+                transfer_tax: None,
                 symbol: "DUP".to_string(),
                 unicode_symbol: None,
                 name: "First".to_string(),
@@ -153,6 +156,7 @@ fn token_transfer_validation_uses_contract_or_mint_identity() {
             },
             Asset {
                 solana_token: None,
+                transfer_tax: None,
                 symbol: "DUP".to_string(),
                 unicode_symbol: None,
                 name: "Second".to_string(),
@@ -214,6 +218,7 @@ fn transfer_validation_rejects_malformed_amounts_and_mints() {
         usd_exchange_rate: 1.0,
         assets: vec![Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: "SPL".to_string(),
             unicode_symbol: None,
             name: "SPL".to_string(),
@@ -340,6 +345,7 @@ fn validates_solana_token_transfer_recipient_as_solana_address() {
         usd_exchange_rate: 1.0,
         assets: vec![Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: "SPL-So1111".to_string(),
             unicode_symbol: None,
             name: "So11111111111111111111111111111111111111112".to_string(),

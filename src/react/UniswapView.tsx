@@ -30,6 +30,8 @@ import { SwapPlatformFee } from "./SwapPlatformFee";
 import { SwapRoutePreview } from "./SwapRoutePreview";
 import { SwapStepper } from "./SwapStepper";
 import { SwapTokenFees } from "./SwapTokenFees";
+import { transferTaxLabelsForAssets } from "./tokenTaxLabels";
+import { TokenTaxWarning } from "./TokenTaxWarning";
 import { nativeSwapToken, quoteProvider } from "./uniswapFlow";
 import type { UniswapController } from "./useUniswap";
 
@@ -621,15 +623,18 @@ export function UniswapView({
                   {new Date(quote.deadline * 1000).toLocaleTimeString()}. Routing and pool fees are
                   included in the expected output.
                 </Text>
-                <Button
-                  disabled={busy || quote.deadline * 1000 <= Date.now()}
-                  onClick={() => {
-                    if (onSettled) setStartedQuoteId(quote.id);
-                    void controller.start();
-                  }}
-                >
-                  {quote.approval_required ? "Start approval" : "Start swap"}
-                </Button>
+                <HStack alignItems="center" gap={2}>
+                  <TokenTaxWarning labels={quoteTaxLabels(assets, quote)} />
+                  <Button
+                    disabled={busy || quote.deadline * 1000 <= Date.now()}
+                    onClick={() => {
+                      if (onSettled) setStartedQuoteId(quote.id);
+                      void controller.start();
+                    }}
+                  >
+                    {quote.approval_required ? "Start approval" : "Start swap"}
+                  </Button>
+                </HStack>
               </VStack>
             )}
           </VStack>
@@ -755,18 +760,24 @@ export function UniswapView({
                     currency={fiatCurrency}
                     rate={usdExchangeRate}
                   />
-                  <Button
-                    disabled={busy}
-                    onClick={() => void controller.submit(operation.id, prepared.tx_hash)}
-                  >
-                    Confirm {prepared.step}
-                  </Button>
+                  <HStack alignItems="center" gap={2}>
+                    <TokenTaxWarning labels={operationTaxLabels(assets, operation)} />
+                    <Button
+                      disabled={busy}
+                      onClick={() => void controller.submit(operation.id, prepared.tx_hash)}
+                    >
+                      Confirm {prepared.step}
+                    </Button>
+                  </HStack>
                 </VStack>
               )}
               {operation.can_prepare && !prepared && (
-                <Button disabled={busy} onClick={() => void controller.prepare(operation.id)}>
-                  Prepare next transaction
-                </Button>
+                <HStack alignItems="center" gap={2}>
+                  <TokenTaxWarning labels={operationTaxLabels(assets, operation)} />
+                  <Button disabled={busy} onClick={() => void controller.prepare(operation.id)}>
+                    Prepare next transaction
+                  </Button>
+                </HStack>
               )}
               <HStack gap={2} flexWrap="wrap">
                 {(operation.needs_sync ||
@@ -813,4 +824,44 @@ export function UniswapView({
 
 function swapTokenKey(network: NetworkId, token: string): string {
   return assetKey({ network, token_address: token === nativeSwapToken(network) ? null : token });
+}
+
+function assetForSwapToken(assets: Asset[], network: NetworkId, token: string) {
+  const key = swapTokenKey(network, token);
+  return assets.find((asset) => assetKey(asset) === key);
+}
+
+function quoteTaxLabels(assets: Asset[], quote: UniswapQuote): string[] {
+  return transferTaxLabelsForAssets([
+    {
+      asset: assetForSwapToken(assets, quote.network, quote.token_in),
+      amountBaseUnits: quote.amount_base_units,
+      symbol: quote.input_symbol,
+      side: "Input",
+    },
+    {
+      asset: assetForSwapToken(assets, quote.destination_network, quote.token_out),
+      amountBaseUnits: quote.quoted_output,
+      symbol: quote.output_symbol,
+      side: "Output",
+    },
+  ]);
+}
+
+function operationTaxLabels(assets: Asset[], operation: UniswapOperation): string[] {
+  const destination = operation.terms.relay?.destination_network ?? operation.network;
+  return transferTaxLabelsForAssets([
+    {
+      asset: assetForSwapToken(assets, operation.network, operation.token_in),
+      amountBaseUnits: operation.amount_base_units,
+      symbol: operation.terms.input_symbol,
+      side: "Input",
+    },
+    {
+      asset: assetForSwapToken(assets, destination, operation.token_out),
+      amountBaseUnits: operation.terms.quoted_output,
+      symbol: operation.terms.output_symbol,
+      side: "Output",
+    },
+  ]);
 }

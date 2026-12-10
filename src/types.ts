@@ -21,6 +21,15 @@ export type Asset = AssetIdentity & {
     send_supported: boolean;
     swap_supported: boolean;
     unsupported_reason: string | null;
+    fee_schedule?: {
+      epoch: string;
+      basisPoints: number;
+      maximumFee: string;
+    } | null;
+  } | null;
+  transfer_tax?: {
+    basisPoints: number;
+    maximumFee?: string | null;
   } | null;
   symbol: string;
   unicode_symbol?: string | null;

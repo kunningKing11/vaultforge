@@ -14,6 +14,7 @@ fn merges_live_solana_balances_with_trusted_metadata_and_confirmed_zeros() {
     let cached = vec![
         crate::dto::Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: "stale symbol".into(),
             unicode_symbol: None,
             name: "stale name".into(),
@@ -26,6 +27,7 @@ fn merges_live_solana_balances_with_trusted_metadata_and_confirmed_zeros() {
         },
         crate::dto::Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: "USDC".into(),
             unicode_symbol: None,
             name: "USD Coin".into(),
@@ -391,6 +393,7 @@ fn portfolio_discovers_both_programs_and_verifies_live_mints() {
         json!({"result":{"value":[{"pubkey":Pubkey::from([2;32]).to_string(),"account":value(CLASSIC, &holding_bytes([3;32],[8;32],50,false))}]}}),
         json!({"result":{"value":[{"pubkey":Pubkey::from([4;32]).to_string(),"account":value(TOKEN_2022, &token)}]}}),
         json!({"result":{"value":[value(CLASSIC,&mint_bytes(6)),value(TOKEN_2022,&mint)]}}),
+        json!({"result":{"epoch":9,"slot":10,"blockHeight":11,"instructionsWithinEpoch":12,"transactionCount":13}}),
     ]);
     let accounts = super::super::http::tests::runtime()
         .block_on(super::fetch_solana_portfolio_accounts_at(
@@ -405,6 +408,7 @@ fn portfolio_discovers_both_programs_and_verifies_live_mints() {
     assert_eq!(requests[0]["params"][1]["programId"], CLASSIC);
     assert_eq!(requests[1]["params"][1]["programId"], TOKEN_2022);
     assert_eq!(requests[2]["method"], "getMultipleAccounts");
+    assert_eq!(requests[3]["method"], "getEpochInfo");
 }
 
 fn portfolio_rpc(
@@ -521,6 +525,7 @@ fn portfolio_retains_cached_tokens_when_either_program_fails() {
     let owner = solana_pubkey::Pubkey::from([8; 32]).to_string();
     let cached = vec![crate::dto::Asset {
         solana_token: None,
+        transfer_tax: None,
         symbol: "cached".into(),
         unicode_symbol: None,
         name: "Cached token".into(),

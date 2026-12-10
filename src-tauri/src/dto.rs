@@ -133,12 +133,26 @@ pub(crate) struct SolanaTokenCapabilities {
     pub(crate) send_supported: bool,
     pub(crate) swap_supported: bool,
     pub(crate) unsupported_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fee_schedule: Option<SolanaTransferFeeSchedule>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TokenTransferTax {
+    pub(crate) basis_points: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) maximum_fee: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Asset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) solana_token: Option<SolanaTokenCapabilities>,
+    /// Display hint from chain data fetched with the asset; execution paths
+    /// still revalidate taxes before signing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) transfer_tax: Option<TokenTransferTax>,
     pub(crate) symbol: String,
     #[serde(default)]
     pub(crate) unicode_symbol: Option<String>,

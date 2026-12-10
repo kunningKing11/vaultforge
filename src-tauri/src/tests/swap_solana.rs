@@ -233,6 +233,7 @@ fn setup() -> (std::path::PathBuf, Arc<Mutex<AppState>>, String) {
     .into_iter()
     .map(|(token, symbol, decimals)| Asset {
         solana_token: None,
+        transfer_tax: None,
         network: "solana".into(),
         token_address: token,
         symbol: symbol.into(),

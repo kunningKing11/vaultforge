@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import { solanaTokenSendDetails } from "../src/react/sendReview";
-import type { SignedTransaction } from "../src/types";
+import { transferTaxLabels } from "../src/react/tokenTaxLabels";
+import type { Asset, SignedTransaction } from "../src/types";
 
 const signed: SignedTransaction = {
   tokenAddress: "mint",
@@ -41,6 +42,26 @@ describe("Solana token send review", () => {
     );
     expect(rows).toContainEqual({ label: "Account rent", value: "0.0021 SOL" });
     expect(rows).toContainEqual({ label: "Total SOL cost", value: "0.002105 SOL" });
+  });
+
+  test("flags the token transfer tax with its amount and cap", () => {
+    const asset: Asset = {
+      network: "solana",
+      token_address: "mint",
+      solana_token: null,
+      transfer_tax: { basisPoints: 250, maximumFee: "5000000" },
+      symbol: "TOKEN",
+      name: "Token",
+      balance: "1000000",
+      decimals: 6,
+      price_usd: 0,
+      change_24h: 0,
+    };
+    expect(transferTaxLabels(asset, "500000")).toEqual([
+      "Token transfer tax: this transfer carries an estimated 2.5% token tax — about 0.0125 TOKEN on this amount, capped at 5.0 TOKEN per transfer. The recipient receives the amount after this tax.",
+    ]);
+    expect(transferTaxLabels({ ...asset, transfer_tax: null }, "500000")).toEqual([]);
+    expect(transferTaxLabels(undefined, "500000")).toEqual([]);
   });
 
   test("keeps legacy and native transfer reviews compatible", () => {

@@ -43,6 +43,7 @@ pub(crate) fn starter_assets(network: &str) -> Vec<Asset> {
     vec![
         Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: "ETH".to_string(),
             unicode_symbol: Some("Ξ".to_string()),
             name: "Ethereum".to_string(),
@@ -55,6 +56,7 @@ pub(crate) fn starter_assets(network: &str) -> Vec<Asset> {
         },
         Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: "BTC".to_string(),
             unicode_symbol: Some("₿".to_string()),
             name: "Bitcoin".to_string(),
@@ -67,6 +69,7 @@ pub(crate) fn starter_assets(network: &str) -> Vec<Asset> {
         },
         Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: "SOL".to_string(),
             unicode_symbol: None,
             name: "Solana".to_string(),
@@ -79,6 +82,7 @@ pub(crate) fn starter_assets(network: &str) -> Vec<Asset> {
         },
         Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: "USDC".to_string(),
             unicode_symbol: None,
             name: "USD Coin".to_string(),

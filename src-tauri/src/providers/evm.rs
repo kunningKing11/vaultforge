@@ -1,5 +1,5 @@
 use crate::assets::cached_asset;
-use crate::dto::Asset;
+use crate::dto::{Asset, TokenTransferTax};
 use crate::providers::NetworkAssetRefresh;
 use crate::providers::http::{json_rpc_result, optional_tx_hash, rpc_post_network};
 use crate::registry::{AssetConfig, NetworkConfig, network_by_id};
@@ -77,6 +77,128 @@ pub(crate) async fn fetch_evm_token_balance_for_contract(
 
     let json = rpc_post_network(client, &config.id, config.rpc_url()?, &body).await?;
     parse_evm_balance(&json, "EVM token balance")
+}
+
+const EVM_TRANSFER_TAX_PROBE_RECIPIENT: &str = "0x1111111111111111111111111111111111111111";
+
+pub(crate) fn evm_transfer_tax_probe_amount(balance: u128, decimals: u32) -> Option<u128> {
+    if balance == 0 {
+        return None;
+    }
+    let scale = 10u128.checked_pow(decimals).unwrap_or(u128::MAX);
+    let desired = scale.max(10_000).min(1_000_000_000_000_000_000_000_000);
+    Some(balance.min(desired))
+}
+
+pub(crate) fn evm_transfer_tax_basis_points(amount: u128, received: u128) -> Option<u16> {
+    let tax = amount.checked_sub(received)?;
+    if tax == 0 || amount == 0 {
+        return None;
+    }
+    let numerator = tax.checked_mul(10_000)?;
+    let bps = (numerator + amount / 2) / amount;
+    if bps == 0 {
+        return None;
+    }
+    u16::try_from(bps.min(10_000)).ok()
+}
+
+fn parse_evm_word_u128(value: &str) -> Result<u128, String> {
+    let hex = value.trim().strip_prefix("0x").unwrap_or(value.trim());
+    if hex.is_empty() || hex.len() > 64 {
+        return Err("Invalid EVM simulation word".into());
+    }
+    let padded = format!("{:0>64}", hex);
+    let bytes = hex::decode(&padded).map_err(|_| "Invalid EVM simulation hex")?;
+    if bytes[..16].iter().any(|byte| *byte != 0) {
+        return Err("EVM simulation amount exceeds supported range".into());
+    }
+    Ok(u128::from_be_bytes(
+        bytes[16..]
+            .try_into()
+            .map_err(|_| "Invalid EVM simulation amount")?,
+    ))
+}
+
+pub(crate) fn parse_evm_simulated_transfer_tax(
+    json: &serde_json::Value,
+    amount: u128,
+) -> Result<Option<TokenTransferTax>, String> {
+    let result = json_rpc_result(json, "EVM transfer tax simulation")?;
+    let calls = result[0]["calls"]
+        .as_array()
+        .ok_or("EVM simulation calls missing")?;
+    if calls.len() != 3 {
+        return Err("EVM simulation call count mismatch".into());
+    }
+    for call in calls {
+        let status = call["status"].as_str();
+        if status != Some("0x1") {
+            return Ok(None);
+        }
+    }
+    let before = parse_evm_word_u128(
+        calls[0]["returnData"]
+            .as_str()
+            .ok_or("EVM simulation balance missing")?,
+    )?;
+    let after = parse_evm_word_u128(
+        calls[2]["returnData"]
+            .as_str()
+            .ok_or("EVM simulation balance missing")?,
+    )?;
+    let received = after
+        .checked_sub(before)
+        .ok_or("EVM simulation balance decreased")?;
+    Ok(
+        evm_transfer_tax_basis_points(amount, received).map(|basis_points| TokenTransferTax {
+            basis_points,
+            maximum_fee: None,
+        }),
+    )
+}
+
+/// Best-effort startup metadata: simulates a wallet-to-probe transfer with
+/// `eth_simulateV1`. Simulation never signs or broadcasts. Unsupported RPCs
+/// and reverting probes simply yield no tax hint.
+pub(crate) async fn fetch_evm_token_transfer_tax(
+    client: &reqwest::Client,
+    config: &EvmNetworkConfig,
+    token_address: &str,
+    owner: &str,
+    balance: u128,
+    decimals: u32,
+) -> Option<TokenTransferTax> {
+    crate::address::evm::validate_address(token_address).ok()?;
+    crate::address::evm::validate_address(owner).ok()?;
+    let amount = evm_transfer_tax_probe_amount(balance, decimals)?;
+    let recipient_word = evm_address_word(EVM_TRANSFER_TAX_PROBE_RECIPIENT).ok()?;
+    let mut balance_data = vec![0x70, 0xa0, 0x82, 0x31];
+    balance_data.extend_from_slice(&recipient_word);
+    let mut transfer_data = vec![0xa9, 0x05, 0x9c, 0xbb];
+    transfer_data.extend_from_slice(&recipient_word);
+    transfer_data.extend_from_slice(&evm_uint_word(amount));
+    let balance_hex = format!("0x{}", hex::encode(&balance_data));
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "eth_simulateV1",
+        "params": [{
+            "blockStateCalls": [{
+                "calls": [
+                    {"from": owner, "to": token_address, "data": balance_hex},
+                    {"from": owner, "to": token_address, "data": format!("0x{}", hex::encode(&transfer_data))},
+                    {"from": owner, "to": token_address, "data": balance_hex},
+                ]
+            }]
+        }, "latest"],
+        "id": 1,
+    });
+    let json = rpc_post_network(client, &config.id, config.rpc_url().ok()?, &body)
+        .await
+        .ok()?;
+    parse_evm_simulated_transfer_tax(&json, amount)
+        .ok()
+        .flatten()
 }
 
 /// Keep the full uint256: common unlimited approvals exceed u128.
@@ -243,6 +365,7 @@ pub(crate) async fn fetch_evm_assets(
     match fetch_evm_native_balance(client, config, address).await {
         Ok(wei) => assets.push(Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: config.native_asset.symbol.clone(),
             unicode_symbol: config.native_asset.unicode_symbol.clone(),
             name: config.native_asset.name.clone(),
@@ -264,8 +387,23 @@ pub(crate) async fn fetch_evm_assets(
     for token in evm_tokens_for_network(&config.id) {
         match fetch_evm_token_balance(client, config, token, address).await {
             Ok(balance) => {
+                let transfer_tax = match token.token_address.as_deref() {
+                    Some(contract) => {
+                        fetch_evm_token_transfer_tax(
+                            client,
+                            config,
+                            contract,
+                            address,
+                            balance,
+                            token.decimals,
+                        )
+                        .await
+                    }
+                    None => None,
+                };
                 assets.push(Asset {
                     solana_token: None,
+                    transfer_tax,
                     symbol: token.symbol.to_string(),
                     unicode_symbol: token.unicode_symbol.clone(),
                     name: token.name.to_string(),

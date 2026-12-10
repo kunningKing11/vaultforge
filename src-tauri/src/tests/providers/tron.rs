@@ -1,4 +1,4 @@
-use super::parse_tron_tx_observation;
+use super::{parse_tron_simulated_transfer_tax, parse_tron_tx_observation};
 use crate::tx::tx_status::{Execution, Finality, legacy_tx_status};
 use serde_json::json;
 
@@ -107,6 +107,45 @@ fn parses_tron_explicit_native_transaction_results_without_a_contract_receipt() 
     .unwrap()
     .unwrap();
     assert_eq!(failed.execution, Execution::Failed);
+}
+
+#[test]
+fn parses_tron_simulated_transfer_tax_from_transfer_logs() {
+    let token = "aa".repeat(20);
+    let owner = "bb".repeat(20);
+    let probe = "11".repeat(20);
+    let word = |account: &str| format!("{:0>64}", account);
+    let response = json!({
+        "result": {"result": true},
+        "transaction": {"ret": [{}]},
+        "logs": [{
+            "address": format!("41{token}"),
+            "topics": [
+                "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                word(&owner),
+                word(&probe),
+            ],
+            "data": format!("{:064x}", 990_000_u128),
+        }],
+    });
+    let tax = parse_tron_simulated_transfer_tax(
+        &response,
+        &format!("41{token}"),
+        &format!("41{owner}"),
+        1_000_000,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(tax.basis_points, 100);
+    assert_eq!(tax.maximum_fee, None);
+
+    let mut failed = response.clone();
+    failed["transaction"]["ret"][0]["ret"] = json!("FAILED");
+    assert!(
+        parse_tron_simulated_transfer_tax(&failed, &token, &owner, 1_000_000)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

@@ -36,6 +36,18 @@ describe("Solana swap token fees", () => {
       ]);
     }
   });
+  test("discloses input and output transfer taxes independently", () => {
+    const value = trade("jupiter");
+    value.api.solana_tokens!.output.fee_schedule = {
+      epoch: "4",
+      basisPoints: 200,
+      maximumFee: "1000000000",
+    };
+    const labels = swapTokenFeeLabels(value);
+    expect(labels).toHaveLength(2);
+    expect(labels[0]).toContain("Input token transfer fee: 0.25%");
+    expect(labels[1]).toContain("Output token transfer fee: 2%");
+  });
   test("keeps classic and legacy quotes compatible", () => {
     expect(swapTokenFeeLabels({ network: "solana", api: null })).toEqual([]);
     expect(swapTokenFeeLabels({ ...trade("relay"), network: "ethereum" })).toEqual([]);

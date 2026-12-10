@@ -140,6 +140,21 @@ where
             descriptors.insert(mint.clone(), inspect_mint(mint, value)?);
         }
     }
+    let epoch = if descriptors
+        .values()
+        .any(|descriptor| descriptor.transfer_fee.is_some())
+    {
+        let response = call(
+            "getEpochInfo",
+            serde_json::json!([{"commitment":"confirmed"}]),
+        )
+        .await?;
+        json_rpc_result(&response, "Solana fee epoch")?["epoch"]
+            .as_u64()
+            .ok_or("Solana fee epoch missing")?
+    } else {
+        0
+    };
     holdings
         .into_iter()
         .filter(|holding| holding.amount > 0 || descriptors.contains_key(&holding.mint))
@@ -174,6 +189,14 @@ where
                 swap_supported: reason.is_none()
                     && holding.address == descriptor.associated_address(address)?,
                 unsupported_reason: reason,
+                fee_schedule: descriptor.transfer_fee.as_ref().map(|config| {
+                    let fee = config.get_epoch_fee(epoch);
+                    crate::dto::SolanaTransferFeeSchedule {
+                        epoch: u64::from(fee.epoch).to_string(),
+                        basis_points: u16::from(fee.transfer_fee_basis_points),
+                        maximum_fee: u64::from(fee.maximum_fee).to_string(),
+                    }
+                }),
             };
             Ok(SolanaTokenAccount {
                 capabilities: Some(capabilities),
@@ -230,6 +253,7 @@ async fn fetch_solana_assets_at(
     match fetch_solana_native_balance_at(client, url, address).await {
         Ok(lamports) => assets.push(Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: config.native_asset.symbol.clone(),
             unicode_symbol: config.native_asset.unicode_symbol.clone(),
             name: config.native_asset.name.clone(),
@@ -282,6 +306,9 @@ pub(crate) fn solana_token_assets(
                 .and_modify(|previous| {
                     previous.send_supported |= current.send_supported;
                     previous.swap_supported |= current.swap_supported;
+                    if previous.fee_schedule.is_none() {
+                        previous.fee_schedule.clone_from(&current.fee_schedule);
+                    }
                     if previous.send_supported {
                         previous.unsupported_reason = None;
                     }
@@ -328,9 +355,22 @@ pub(crate) fn solana_token_assets(
         );
         let price_usd = cached.as_ref().map(|asset| asset.price_usd).unwrap_or(0.0);
         let change_24h = cached.as_ref().map(|asset| asset.change_24h).unwrap_or(0.0);
+        let solana_token = capabilities.remove(&mint);
+        let transfer_tax = match &solana_token {
+            Some(capabilities) => capabilities
+                .fee_schedule
+                .as_ref()
+                .filter(|schedule| schedule.basis_points > 0)
+                .map(|schedule| crate::dto::TokenTransferTax {
+                    basis_points: schedule.basis_points,
+                    maximum_fee: Some(schedule.maximum_fee.clone()),
+                }),
+            None => cached.as_ref().and_then(|asset| asset.transfer_tax.clone()),
+        };
 
         assets.push(Asset {
-            solana_token: capabilities.remove(&mint),
+            solana_token,
+            transfer_tax,
             symbol,
             unicode_symbol,
             name,

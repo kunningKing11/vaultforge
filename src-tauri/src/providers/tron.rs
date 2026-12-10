@@ -1,5 +1,5 @@
 use crate::assets::cached_asset;
-use crate::dto::Asset;
+use crate::dto::{Asset, TokenTransferTax};
 use crate::providers::NetworkAssetRefresh;
 use crate::providers::http::{optional_tx_hash, optional_tx_height, rpc_post};
 use crate::registry::{NetworkConfig, network_by_id};
@@ -54,6 +54,7 @@ pub(crate) async fn fetch_tron_assets(
         Ok(sun) => {
             let mut assets = vec![Asset {
                 solana_token: None,
+                transfer_tax: None,
                 symbol: config.native_asset.symbol.clone(),
                 unicode_symbol: config.native_asset.unicode_symbol.clone(),
                 name: config.native_asset.name.clone(),
@@ -70,18 +71,29 @@ pub(crate) async fn fetch_tron_assets(
                     continue;
                 };
                 match fetch_tron_token_balance(client, address, token_address).await {
-                    Ok(balance) => assets.push(Asset {
-                        solana_token: None,
-                        symbol: token.symbol.clone(),
-                        unicode_symbol: token.unicode_symbol.clone(),
-                        name: token.name.clone(),
-                        balance: balance.to_string(),
-                        decimals: token.decimals,
-                        price_usd: 0.0,
-                        change_24h: 0.0,
-                        network: config.id.clone(),
-                        token_address: Some(token_address.to_string()),
-                    }),
+                    Ok(balance) => {
+                        let transfer_tax = fetch_tron_token_transfer_tax(
+                            client,
+                            address,
+                            token_address,
+                            balance,
+                            token.decimals,
+                        )
+                        .await;
+                        assets.push(Asset {
+                            solana_token: None,
+                            transfer_tax,
+                            symbol: token.symbol.clone(),
+                            unicode_symbol: token.unicode_symbol.clone(),
+                            name: token.name.clone(),
+                            balance: balance.to_string(),
+                            decimals: token.decimals,
+                            price_usd: 0.0,
+                            change_24h: 0.0,
+                            network: config.id.clone(),
+                            token_address: Some(token_address.to_string()),
+                        });
+                    }
                     Err(_) => {
                         balance_failed = true;
                         if let Some(cached) =
@@ -154,6 +166,127 @@ fn configured_tron_token(contract: &str) -> Result<&'static crate::registry::Ass
         .iter()
         .find(|token| token.token_address.as_deref() == Some(contract))
         .ok_or_else(|| "TRC-20 contract is not in the wallet token registry".into())
+}
+
+const TRON_TRANSFER_EVENT_TOPIC: &str =
+    "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const TRON_TRANSFER_TAX_PROBE_ACCOUNT: &str = "1111111111111111111111111111111111111111";
+
+fn tron_account_id(hex_address: &str) -> String {
+    let normalized = hex_address.trim().trim_start_matches("0x").to_lowercase();
+    normalized
+        .strip_prefix("41")
+        .unwrap_or(&normalized)
+        .to_string()
+}
+
+fn normalize_tron_hex(value: &str) -> String {
+    value.trim().trim_start_matches("0x").to_lowercase()
+}
+
+pub(crate) fn parse_tron_simulated_transfer_tax(
+    json: &serde_json::Value,
+    token_account: &str,
+    owner_account: &str,
+    amount: u128,
+) -> Result<Option<TokenTransferTax>, String> {
+    if json["result"]["result"].as_bool() != Some(true) {
+        return Ok(None);
+    }
+    if json["transaction"]["ret"][0]["ret"].as_str() == Some("FAILED") {
+        return Ok(None);
+    }
+    let token_account = tron_account_id(token_account);
+    let owner_account = tron_account_id(owner_account);
+    let logs = json["logs"]
+        .as_array()
+        .ok_or("Tron simulation logs missing")?;
+    let mut received: u128 = 0;
+    let mut found = false;
+    for log in logs {
+        if tron_account_id(log["address"].as_str().unwrap_or_default()) != token_account {
+            continue;
+        }
+        let topics = log["topics"].as_array().map(|topics| {
+            topics
+                .iter()
+                .filter_map(|topic| topic.as_str().map(normalize_tron_hex))
+                .collect::<Vec<_>>()
+        });
+        let Some(topics) = topics else { continue };
+        if topics.len() < 3
+            || topics[0] != TRON_TRANSFER_EVENT_TOPIC
+            || !topics[1].ends_with(&owner_account)
+            || !topics[2].ends_with(TRON_TRANSFER_TAX_PROBE_ACCOUNT)
+        {
+            continue;
+        }
+        let data = normalize_tron_hex(log["data"].as_str().unwrap_or_default());
+        if data.len() > 64 {
+            return Err("Tron simulation amount exceeds supported range".into());
+        }
+        let padded = format!("{data:0>64}");
+        let bytes = hex::decode(&padded).map_err(|_| "Invalid Tron simulation amount")?;
+        if bytes[..16].iter().any(|byte| *byte != 0) {
+            return Err("Tron simulation amount exceeds supported range".into());
+        }
+        let credit = u128::from_be_bytes(
+            bytes[16..]
+                .try_into()
+                .map_err(|_| "Invalid Tron simulation amount")?,
+        );
+        received = received
+            .checked_add(credit)
+            .ok_or("Tron simulation amount overflow")?;
+        found = true;
+    }
+    if !found {
+        return Ok(None);
+    }
+    Ok(
+        crate::providers::evm::evm_transfer_tax_basis_points(amount, received).map(
+            |basis_points| TokenTransferTax {
+                basis_points,
+                maximum_fee: None,
+            },
+        ),
+    )
+}
+
+/// Best-effort startup metadata: `triggerconstantcontract` simulates a
+/// wallet-to-probe TRC-20 transfer locally and returns its Transfer logs.
+/// It never signs or broadcasts. Unsupported or reverting probes yield no hint.
+pub(crate) async fn fetch_tron_token_transfer_tax(
+    client: &reqwest::Client,
+    owner: &str,
+    contract: &str,
+    balance: u128,
+    decimals: u32,
+) -> Option<TokenTransferTax> {
+    configured_tron_token(contract).ok()?;
+    let amount = crate::providers::evm::evm_transfer_tax_probe_amount(balance, decimals)?;
+    let owner_hex = tron_address_to_hex(owner).ok()?;
+    let contract_hex = tron_address_to_hex(contract).ok()?;
+    let parameter = format!(
+        "{TRON_TRANSFER_TAX_PROBE_ACCOUNT:0>64}{amount:064x}",
+        TRON_TRANSFER_TAX_PROBE_ACCOUNT = TRON_TRANSFER_TAX_PROBE_ACCOUNT
+    );
+    let response = rpc_post(
+        client,
+        &format!("{}/wallet/triggerconstantcontract", tron_rpc_url().ok()?),
+        &serde_json::json!({
+            "owner_address": owner_hex,
+            "contract_address": contract_hex,
+            "function_selector": "transfer(address,uint256)",
+            "parameter": parameter,
+            "visible": false
+        }),
+    )
+    .await
+    .ok()?;
+    parse_tron_simulated_transfer_tax(&response, &contract_hex, &owner_hex, amount)
+        .ok()
+        .flatten()
 }
 
 /// Builds a fee-capped TRC-20 `transfer(address,uint256)` transaction.

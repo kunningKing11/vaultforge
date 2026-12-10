@@ -73,6 +73,7 @@ fn unlocked_tron_state() -> AppState {
         usd_exchange_rate: 1.0,
         assets: vec![Asset {
             solana_token: None,
+            transfer_tax: None,
             symbol: "TRX".to_string(),
             unicode_symbol: None,
             name: "TRON".to_string(),
