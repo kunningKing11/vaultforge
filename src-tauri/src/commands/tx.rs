@@ -6,7 +6,10 @@ use crate::activity::{random_hex, short_address};
 use crate::assets::asset_matches;
 use crate::derivation::signing_key_from_mnemonic;
 use crate::derivation::xrpl_private_key_from_mnemonic;
-use crate::dto::{Activity, AssetIdentity, BitcoinSendPreview, SignedTransaction, WalletSession};
+use crate::dto::{
+    Activity, AssetIdentity, BitcoinSendPreview, SignedTransaction, TransferFeePreview,
+    WalletSession,
+};
 use crate::operations::{
     Operation, OperationKind, OperationStep, TransactionAttempt, TransactionStatus,
     TransactionStep, create_send_operation, operation_step_network,
@@ -24,7 +27,8 @@ use crate::providers::solana::{
     broadcast_solana_transaction, fetch_solana_native_balance, simulate_solana_transaction,
 };
 use crate::providers::tron::{
-    broadcast_tron_transaction, fetch_tron_native_balance, fetch_tron_token_balance,
+    TRON_NATIVE_FEE_SUN, broadcast_tron_transaction, create_tron_token_transfer,
+    fetch_tron_native_balance, fetch_tron_token_balance,
 };
 use crate::providers::xrpl::{
     broadcast_xrpl_transaction, fetch_xrpl_account_info, fetch_xrpl_network_info,
@@ -34,11 +38,14 @@ use crate::storage::persist_state_wallet;
 use crate::tx::evm::{
     Eip1559TxDraft, build_erc20_transfer_call, build_native_transfer_call, sign_eip1559_transfer,
 };
-use crate::tx::solana::{SolanaTransferDraft, sign_solana_instructions, sign_solana_transfer};
+use crate::tx::solana::{
+    SolanaTransferDraft, estimate_solana_transfer_fee, sign_solana_instructions,
+    sign_solana_transfer,
+};
 use crate::tx::tron::{sign_tron_token_transfer, sign_tron_transfer};
 use crate::tx::tx_status::{Execution, Finality, TxStatus};
 use crate::tx::xrpl::sign_xrpl_payment;
-use crate::validation::validate_transfer;
+use crate::validation::{validate_address_for_network, validate_transfer};
 use zeroize::{Zeroize, Zeroizing};
 
 struct EvmNonceReservationGuard<'a> {
@@ -943,6 +950,131 @@ pub(crate) async fn preview_bitcoin_send(
     };
     let amount_sats: u64 = amount.parse().map_err(|_| "Invalid amount".to_string())?;
     preview_bitcoin_send_provider(clients.http(), amount_sats, &bitcoin_account).await
+}
+
+#[tauri::command]
+pub(crate) async fn preview_transfer_fee(
+    state: State<'_, Mutex<AppState>>,
+    clients: State<'_, ProviderClients>,
+    to: String,
+    network: String,
+    token_address: Option<String>,
+    amount: String,
+) -> Result<TransferFeePreview, String> {
+    validate_unlocked(&state)?;
+    let (addresses, assets) = {
+        let state = state.lock().map_err(|_| "State lock failed")?;
+        let wallet = state
+            .wallet
+            .as_ref()
+            .ok_or_else(|| "No wallet exists yet".to_string())?;
+        (wallet.addresses.clone(), wallet.assets.clone())
+    };
+
+    let to = to.trim().to_string();
+    let value: u128 = amount.parse().map_err(|_| "Invalid amount".to_string())?;
+    if value == 0 {
+        return Err("Amount must be greater than zero".to_string());
+    }
+    let asset = assets
+        .iter()
+        .find(|asset| asset_matches(asset, &network, token_address.as_deref()))
+        .ok_or_else(|| {
+            "Asset not found for the requested network and token identifier".to_string()
+        })?;
+    validate_address_for_network(&to, &network)?;
+    if network == "bitcoin" {
+        return Err("Bitcoin fee estimates come from the UTXO preview".to_string());
+    }
+
+    let client = clients.http();
+    let is_native = asset.token_address.is_none();
+
+    if let Some(config) = evm_config_by_id(&network) {
+        let address = addresses
+            .get("evm")
+            .ok_or_else(|| "Wallet EVM address is not available".to_string())?;
+        let call = if is_native {
+            build_native_transfer_call(&to, value)?
+        } else {
+            build_erc20_transfer_call(
+                asset
+                    .token_address
+                    .as_deref()
+                    .ok_or_else(|| "Token address is not available".to_string())?,
+                &to,
+                value,
+            )?
+        };
+        let estimate = estimate_evm_call(client, config, address, &call).await?;
+        return Ok(TransferFeePreview {
+            fee_amount: estimate.max_native_fee.to_string(),
+            fee_symbol: config.native_asset.symbol.clone(),
+            decimals: config.native_asset.decimals,
+        });
+    }
+
+    match network.as_str() {
+        "solana" => {
+            let from = addresses
+                .get("solana")
+                .ok_or_else(|| "Wallet Solana address is not available".to_string())?;
+            let amount_u64: u64 = value
+                .try_into()
+                .map_err(|_| "Solana amount is too large".to_string())?;
+            let fee_lamports = if is_native {
+                estimate_solana_transfer_fee(client, from, &to, amount_u64).await?
+            } else {
+                let mint = asset
+                    .token_address
+                    .as_deref()
+                    .ok_or_else(|| "Solana mint address is not available".to_string())?;
+                crate::solana_send::prepare(client, from, &to, mint, amount_u64)
+                    .await?
+                    .fee
+            };
+            Ok(TransferFeePreview {
+                fee_amount: fee_lamports.to_string(),
+                fee_symbol: "SOL".to_string(),
+                decimals: 9,
+            })
+        }
+        "tron" => {
+            let from = addresses
+                .get("tron")
+                .ok_or_else(|| "Wallet Tron address is not available".to_string())?;
+            let fee_sun = if is_native {
+                TRON_NATIVE_FEE_SUN
+            } else {
+                create_tron_token_transfer(
+                    client,
+                    from,
+                    &to,
+                    asset
+                        .token_address
+                        .as_deref()
+                        .ok_or_else(|| "TRC-20 contract missing".to_string())?,
+                    value,
+                )
+                .await?
+                .1
+            };
+            Ok(TransferFeePreview {
+                fee_amount: fee_sun.to_string(),
+                fee_symbol: "TRX".to_string(),
+                decimals: 6,
+            })
+        }
+        "xrpl" if is_native => {
+            let network_info = fetch_xrpl_network_info(client).await?;
+            Ok(TransferFeePreview {
+                fee_amount: network_info.open_ledger_fee_drops.to_string(),
+                fee_symbol: "XRP".to_string(),
+                decimals: 6,
+            })
+        }
+        _ => Err(format!("Fee estimates are not available on {network}")),
+    }
 }
 
 #[tauri::command]

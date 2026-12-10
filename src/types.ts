@@ -155,6 +155,12 @@ export type SignedTransaction = {
   txHash?: string | null;
 };
 
+export type TransferFeePreview = {
+  feeAmount: string;
+  feeSymbol: string;
+  decimals: number;
+};
+
 export type SendDraft = {
   to: string;
   symbol: string;

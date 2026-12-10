@@ -80,6 +80,7 @@ export function UtxoPicker({
   count,
   error,
   feeDecimals,
+  feeFiat,
   feeSymbol,
   loading,
   onChange,
@@ -90,6 +91,7 @@ export function UtxoPicker({
   count: number | null;
   error: string | null;
   feeDecimals: number;
+  feeFiat?: (fee: string) => string;
   feeSymbol: string;
   loading: boolean;
   onChange: (auto: boolean, count: number | null) => void;
@@ -116,6 +118,7 @@ export function UtxoPicker({
   }, [preview, auto, count]);
 
   const option = preview?.options.find((candidate) => candidate.count === selected);
+  const optionFiat = option && feeFiat ? feeFiat(option.feeSats) : "";
 
   return (
     <VStack gap={2}>
@@ -176,6 +179,7 @@ export function UtxoPicker({
             <HStack flexWrap="wrap" gap={2}>
               <Text color="fgMuted" font="body">
                 Network fee: {formatWei(option.feeSats, feeDecimals, feeDecimals)} {feeSymbol}
+                {optionFiat && optionFiat !== "Price unavailable" ? ` · ${optionFiat}` : ""}
               </Text>
               <Text color="fgMuted" font="body">
                 Change: {formatWei(option.changeSats, feeDecimals, feeDecimals)} {feeSymbol}

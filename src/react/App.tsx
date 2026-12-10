@@ -141,8 +141,10 @@ import { SelectionIcon } from "./SelectionIcon";
 import { solanaTokenSendDetails } from "./sendReview";
 import { ShortcutButton, ShortcutTooltip, useKeyboardShortcuts } from "./shortcuts";
 import { SidebarAddress } from "./SidebarAddress";
+import { swapFiatValue } from "./SwapFiatValue";
 import { SwapView } from "./SwapView";
 import { vaultForgeTheme, walletComponentConfig } from "./theme";
+import { useTransferFeeEstimate } from "./useTransferFee";
 import { type UniswapController, useUniswap } from "./useUniswap";
 import { useUtxoPreview, UtxoPicker } from "./UtxoPicker";
 import { VersionInformation } from "./VersionInformation";
@@ -2652,6 +2654,15 @@ function SendForm({
     draft.network === "bitcoin" && !draft.token_address ? (bitcoinAmountSats ?? "0") : null,
     (amount) => walletApi.previewBitcoinSend({ amount }),
   );
+  const transferFee = useTransferFeeEstimate({
+    amount: enteredBaseUnits,
+    network: draft.network,
+    tokenAddress: draft.token_address,
+    to: draft.to,
+  });
+  const nativeFeeAsset = wallet.assets.find(
+    (asset) => asset.network === draft.network && asset.token_address === null,
+  );
   const maxUnavailable = Boolean(
     hasSelectedAsset && !draft.token_address && draft.network !== "bitcoin",
   );
@@ -2789,6 +2800,23 @@ function SendForm({
               Max is unavailable for native {draft.symbol}; the network fee must be reserved.
             </Text>
           )}
+          {draft.network !== "bitcoin" && !transferFee.preview && transferFee.loading && (
+            <Text color="fgMuted" font="caption" textTransform="none">
+              Estimating network fee…
+            </Text>
+          )}
+          {draft.network !== "bitcoin" && transferFee.preview && nativeFeeAsset && (
+            <Text color="fgMuted" font="caption" textTransform="none">
+              Network fee estimate:{" "}
+              {formatWei(
+                transferFee.preview.feeAmount,
+                transferFee.preview.decimals,
+                transferFee.preview.decimals,
+              )}{" "}
+              {displayAssetSymbol(nativeFeeAsset, wallet)}
+              {feeFiatSuffix(transferFee.preview.feeAmount, nativeFeeAsset, wallet)}
+            </Text>
+          )}
           {draft.network === "solana" && draft.token_address && (
             <Text color="fgMuted" font="body">
               Token transfer fees are included in this amount. Review the recipient’s net amount
@@ -2817,6 +2845,9 @@ function SendForm({
                 count={draft.utxoCount}
                 error={bitcoinPreview.error}
                 feeDecimals={selectedSendAsset.decimals}
+                feeFiat={(fee) =>
+                  swapFiatValue(fee, selectedSendAsset, wallet.fiatCurrency, wallet.usdExchangeRate)
+                }
                 feeSymbol={displayAssetSymbol(selectedSendAsset, wallet)}
                 loading={bitcoinPreview.loading}
                 onChange={(utxoAuto, utxoCount) =>
@@ -2874,6 +2905,12 @@ function SignedTransactionView({
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
   const feeDecimals = networkById(signed.network)?.nativeAsset.decimals ?? signed.decimals;
+  const feeAsset = wallet.assets.find(
+    (asset) => asset.network === signed.network && asset.token_address === null,
+  );
+  const feeFiat = feeAsset
+    ? swapFiatValue(signed.feeAmount, feeAsset, wallet.fiatCurrency, wallet.usdExchangeRate)
+    : "";
   return (
     <ContentCard background="bgElevation1" borderRadius={400} gap={3} maxWidth="960px" padding={4}>
       <VStack gap={1}>
@@ -2902,7 +2939,9 @@ function SignedTransactionView({
         ))}
         <Detail
           label="Network fee"
-          value={`${formatWei(signed.feeAmount, feeDecimals)} ${signed.feeSymbol}`}
+          value={`${formatWei(signed.feeAmount, feeDecimals)} ${signed.feeSymbol}${
+            feeFiat && feeFiat !== "Price unavailable" ? ` · ${feeFiat}` : ""
+          }`}
         />
         <Detail
           label="Total debit"
@@ -3992,6 +4031,17 @@ function portfolioChange(assets: Asset[]) {
 
 function displayAssetSymbol(asset: Asset, wallet: Extract<WalletState, { status: "unlocked" }>) {
   return cryptoDisplaySymbol(asset.symbol, asset.unicode_symbol, wallet.useCryptoSymbols);
+}
+
+/** Display-only fiat suffix for a native fee amount. */
+function feeFiatSuffix(
+  fee: string,
+  asset: Asset | undefined,
+  wallet: Extract<WalletState, { status: "unlocked" }>,
+) {
+  if (!asset) return "";
+  const fiat = swapFiatValue(fee, asset, wallet.fiatCurrency, wallet.usdExchangeRate);
+  return fiat === "Price unavailable" ? "" : ` · ${fiat}`;
 }
 
 function displaySymbolForSigned(

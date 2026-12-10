@@ -144,6 +144,8 @@ Never omit fields required by the frontend.
 
 Each chain family should expose address validation, native/token balance reads, fee estimation, unsigned draft construction, signed broadcast, and transaction status through a common provider boundary.
 
+The send screen requests a pre-sign fee estimate through `preview_transfer_fee` for implemented non-Bitcoin transfer networks; Bitcoin uses its UTXO preview. Estimates derive from live chain data (EVM gas, Solana message fee, Tron energy/fee limit, XRP ledger fee, Bitcoin vB) and mirror the network fee the signing path records; Solana rent and token transfer taxes stay separate. The backend returns integer native base units; the frontend converts them to the wallet fiat currency for display only.
+
 `transactionStatusProvider` in `src/networks.json` schema v2 declares status support per network; `null` means unavailable. The TypeScript normalizer validates provider family and endpoint before Cargo generates the Rust registry. Status lookup, operation recovery, polling and legacy adapters use this declaration, not network membership or `kind`. Providers use the selected `NetworkConfig` endpoint. Registry schema and encrypted storage versions are independent.
 
 Chain-specific requirements:

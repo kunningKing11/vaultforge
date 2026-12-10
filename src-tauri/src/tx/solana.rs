@@ -165,6 +165,17 @@ pub(crate) async fn sign_solana_transfer(
     )
 }
 
+pub(crate) async fn estimate_solana_transfer_fee(
+    client: &reqwest::Client,
+    from: &str,
+    to: &str,
+    lamports: u64,
+) -> Result<u64, String> {
+    let recent_blockhash = fetch_latest_solana_blockhash(client).await?;
+    let instructions = native_transfer_instructions(from, to, lamports)?;
+    estimate_solana_fee(client, from, instructions, &recent_blockhash).await
+}
+
 /// Selects SPL source accounts, preferring the sender's ATA then larger balances.
 #[cfg(test)]
 pub(crate) fn select_solana_token_sources(

@@ -10,6 +10,7 @@ import type {
   FiatCurrency,
   NetworkId,
   SignedTransaction,
+  TransferFeePreview,
   TxStatus,
   UniswapComparison,
   UniswapPreparedStep,
@@ -71,6 +72,12 @@ export const walletApi = {
   }) => invoke<SignedTransaction>("sign_transaction", args),
   previewBitcoinSend: (args: { amount: string }) =>
     invoke<BitcoinSendPreview>("preview_bitcoin_send", args),
+  previewTransferFee: (args: {
+    to: string;
+    network: NetworkId;
+    tokenAddress: string | null;
+    amount: string;
+  }) => invoke<TransferFeePreview>("preview_transfer_fee", args),
   cancelSignedTransaction: (args: { network: NetworkId; from: string; nonce: string }) =>
     invoke<null>("cancel_signed_transaction", args),
   sendTransaction: (args: { signed: SignedTransaction }) =>

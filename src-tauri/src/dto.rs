@@ -286,6 +286,14 @@ pub(crate) struct BitcoinSendPreview {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct TransferFeePreview {
+    pub(crate) fee_amount: String,
+    pub(crate) fee_symbol: String,
+    pub(crate) decimals: u32,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct SignedTransaction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) solana_token_send: Option<SolanaTokenSendReview>,
