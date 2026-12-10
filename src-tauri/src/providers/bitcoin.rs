@@ -529,16 +529,67 @@ pub(crate) async fn sign_bitcoin_transfer(
     )
 }
 
-/// Reads fresh UTXOs and fee rate and estimates every selectable input count.
-pub(crate) async fn preview_bitcoin_send(
-    client: &reqwest::Client,
+const BITCOIN_PREVIEW_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Default)]
+pub(crate) struct BitcoinPreviewCache {
+    snapshot: tokio::sync::Mutex<Option<(std::time::Instant, BitcoinPreviewInputs)>>,
+}
+
+struct BitcoinPreviewInputs {
+    spendable: Vec<BitcoinUtxo>,
+    fee_rate: u64,
+}
+
+impl BitcoinPreviewCache {
+    pub(crate) async fn preview(
+        &self,
+        client: &reqwest::Client,
+        account: &BitcoinAccount,
+        amount_sats: u64,
+    ) -> Result<BitcoinSendPreview, String> {
+        self.preview_with(amount_sats, || async {
+            let (utxos, fee_rate) = futures_util::future::try_join(
+                async {
+                    let account = scan_bitcoin_account(client, account).await?;
+                    fetch_bitcoin_account_utxos(client, &account).await
+                },
+                fetch_bitcoin_fee_rate(client),
+            )
+            .await?;
+            Ok(BitcoinPreviewInputs {
+                spendable: bitcoin_spendable_utxos(&utxos, fee_rate)?,
+                fee_rate,
+            })
+        })
+        .await
+    }
+
+    async fn preview_with(
+        &self,
+        amount_sats: u64,
+        load: impl AsyncFnOnce() -> Result<BitcoinPreviewInputs, String>,
+    ) -> Result<BitcoinSendPreview, String> {
+        // Amount edits share the same in-flight load. Start the TTL when the
+        // provider reads finish so waiting edits can reuse a slow scan.
+        let mut snapshot = self.snapshot.lock().await;
+        if let Some((loaded_at, inputs)) = snapshot.as_ref()
+            && loaded_at.elapsed() < BITCOIN_PREVIEW_MAX_AGE
+        {
+            return estimate_bitcoin_preview(amount_sats, &inputs.spendable, inputs.fee_rate);
+        }
+        let inputs = load().await?;
+        let preview = estimate_bitcoin_preview(amount_sats, &inputs.spendable, inputs.fee_rate);
+        *snapshot = Some((std::time::Instant::now(), inputs));
+        preview
+    }
+}
+
+fn estimate_bitcoin_preview(
     amount_sats: u64,
-    account: &BitcoinAccountSnapshot,
+    spendable: &[BitcoinUtxo],
+    fee_rate: u64,
 ) -> Result<BitcoinSendPreview, String> {
-    let account = scan_bitcoin_account(client, account.account()).await?;
-    let utxos = fetch_bitcoin_account_utxos(client, &account).await?;
-    let fee_rate = fetch_bitcoin_fee_rate(client).await?;
-    let spendable = bitcoin_spendable_utxos(&utxos, fee_rate)?;
     let balance_sats = spendable.iter().try_fold(0u64, |total, utxo| {
         total
             .checked_add(utxo.value)
@@ -566,8 +617,8 @@ pub(crate) async fn preview_bitcoin_send(
         });
     }
 
-    let minimum = bitcoin_min_utxo_count(&spendable, amount_sats, fee_rate)?;
-    let auto = bitcoin_auto_utxo_count(&spendable, amount_sats, fee_rate)?;
+    let minimum = bitcoin_min_utxo_count(spendable, amount_sats, fee_rate)?;
+    let auto = bitcoin_auto_utxo_count(spendable, amount_sats, fee_rate)?;
     let mut options = Vec::with_capacity(spendable.len().saturating_sub(minimum) + 1);
     let mut cumulative = 0u64;
     for (index, utxo) in spendable.iter().enumerate() {

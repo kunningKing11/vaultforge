@@ -281,6 +281,56 @@ fn derived(index: u32) -> BitcoinDerivedAddress {
 }
 
 #[test]
+fn preview_cache_coalesces_amount_edits_and_refreshes_expired_inputs() {
+    use super::{BITCOIN_PREVIEW_MAX_AGE, BitcoinPreviewCache, BitcoinPreviewInputs, BitcoinUtxo};
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
+
+    super::super::http::tests::runtime().block_on(async {
+        let cache = BitcoinPreviewCache::default();
+        let loads = Cell::new(0);
+        let load = async || {
+            loads.set(loads.get() + 1);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            Ok(BitcoinPreviewInputs {
+                spendable: vec![BitcoinUtxo {
+                    txid: "a".repeat(64),
+                    vout: 0,
+                    value: 100_000,
+                    confirmed: true,
+                    owner: derived(0),
+                }],
+                fee_rate: 1,
+            })
+        };
+        let (first, second) = futures_util::future::join(
+            cache.preview_with(10_000, load),
+            cache.preview_with(20_000, load),
+        )
+        .await;
+        assert_eq!(loads.get(), 1);
+        let first = first.unwrap();
+        let second = second.unwrap();
+        let change = |preview: &crate::dto::BitcoinSendPreview| {
+            preview.options[0].change_sats.parse::<u64>().unwrap()
+        };
+        assert_eq!(change(&first) - change(&second), 10_000);
+
+        cache.snapshot.lock().await.as_mut().unwrap().0 = Instant::now() - BITCOIN_PREVIEW_MAX_AGE;
+        let failure = cache
+            .preview_with(0, async || Err("provider unavailable".into()))
+            .await;
+        assert_eq!(failure.err().as_deref(), Some("provider unavailable"));
+        let preview = cache.preview_with(0, load).await.unwrap();
+        assert_eq!(preview.total_utxos, 1);
+        assert!(preview.options.is_empty());
+        assert_eq!(loads.get(), 2);
+    });
+}
+
+#[test]
 fn rejects_incomplete_bitcoin_address_stats() {
     let json = serde_json::json!({
         "chain_stats": {

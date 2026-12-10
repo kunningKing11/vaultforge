@@ -14,10 +14,7 @@ use crate::operations::{
     Operation, OperationKind, OperationStep, TransactionAttempt, TransactionStatus,
     TransactionStep, create_send_operation, operation_step_network,
 };
-use crate::providers::bitcoin::{
-    broadcast_bitcoin_transaction, preview_bitcoin_send as preview_bitcoin_send_provider,
-    sign_bitcoin_transfer,
-};
+use crate::providers::bitcoin::{broadcast_bitcoin_transaction, sign_bitcoin_transfer};
 use crate::providers::evm::{
     broadcast_evm_tx, estimate_evm_call, evm_config_by_id, fetch_evm_native_balance,
     fetch_evm_nonce, fetch_evm_token_balance_for_contract,
@@ -933,23 +930,46 @@ pub(crate) async fn preview_bitcoin_send(
     clients: State<'_, ProviderClients>,
     amount: String,
 ) -> Result<BitcoinSendPreview, String> {
-    validate_unlocked(&state)?;
-    let bitcoin_account = {
+    let amount_sats: u64 = amount.parse().map_err(|_| "Invalid amount".to_string())?;
+    let (bitcoin_account, cache, generation) = {
         let state = state.lock().map_err(|_| "State lock failed")?;
+        if state.locked {
+            return Err("Wallet is locked".to_string());
+        }
         let wallet = state
             .wallet
             .as_ref()
             .ok_or_else(|| "No wallet exists yet".to_string())?;
-        if wallet.addresses.get("bitcoin").is_none() {
+        if !wallet
+            .enabled_networks
+            .iter()
+            .any(|network| network == "bitcoin")
+            || !wallet.addresses.contains_key("bitcoin")
+        {
             return Err("Bitcoin is not enabled for this wallet".to_string());
         }
-        state
+        let account = state
             .bitcoin_account
-            .clone()
+            .as_ref()
             .ok_or_else(|| "Bitcoin account discovery is unavailable".to_string())?
+            .account()
+            .clone();
+        (
+            account,
+            state.bitcoin_preview.clone(),
+            state.wallet_generation,
+        )
     };
-    let amount_sats: u64 = amount.parse().map_err(|_| "Invalid amount".to_string())?;
-    preview_bitcoin_send_provider(clients.http(), amount_sats, &bitcoin_account).await
+    let preview = cache
+        .preview(clients.http(), &bitcoin_account, amount_sats)
+        .await;
+    let state = state.lock().map_err(|_| "State lock failed")?;
+    if !state.can_commit_refresh(generation)
+        || !std::sync::Arc::ptr_eq(&cache, &state.bitcoin_preview)
+    {
+        return Err("Wallet changed during Bitcoin preview".to_string());
+    }
+    preview
 }
 
 #[tauri::command]
@@ -1140,7 +1160,13 @@ pub(crate) async fn send_transaction(
 
     let broadcast = match signed.network.as_str() {
         "bitcoin" if signed.token_address.is_none() => {
-            broadcast_bitcoin_transaction(client, &raw_tx).await
+            let result = broadcast_bitcoin_transaction(client, &raw_tx).await;
+            if let Ok(mut state) = state.lock()
+                && state.can_commit_refresh(generation)
+            {
+                state.bitcoin_preview = std::sync::Arc::default();
+            }
+            result
         }
         network_id if evm_config_by_id(network_id).is_some() => {
             let config = evm_config_by_id(network_id)

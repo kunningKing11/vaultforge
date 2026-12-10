@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::State;
 use zeroize::Zeroize;
 
@@ -7,7 +7,7 @@ use crate::dto::{
     RefreshWarning, Wallet, WalletRefreshResult, WalletSession, default_hide_below_usd,
 };
 use crate::operations::operation_activity;
-use crate::providers::bitcoin::BitcoinAccountSnapshot;
+use crate::providers::bitcoin::{BitcoinAccountSnapshot, BitcoinPreviewCache};
 use crate::storage::read_stored_wallet;
 use crate::tx::evm_nonces::EvmNonceManager;
 
@@ -34,6 +34,7 @@ pub(crate) struct AppState {
     pub(crate) storage_salt: Option<Vec<u8>>,
     pub(crate) wallet_generation: u64,
     pub(crate) storage_path: PathBuf,
+    pub(crate) bitcoin_preview: Arc<BitcoinPreviewCache>,
     pub(crate) bitcoin_account: Option<BitcoinAccountSnapshot>,
     pub(crate) evm_nonces: EvmNonceManager,
     pub(crate) uniswap_quotes: std::collections::HashMap<String, crate::uniswap::UniswapQuote>,
@@ -62,6 +63,7 @@ impl AppState {
             wallet_generation: 0,
             storage_path,
             bitcoin_account: None,
+            bitcoin_preview: Arc::default(),
             evm_nonces: EvmNonceManager::default(),
             uniswap_quotes: std::collections::HashMap::new(),
             cctp_actions: std::collections::HashSet::new(),
@@ -70,6 +72,7 @@ impl AppState {
 
     pub(crate) fn advance_wallet_generation(&mut self) {
         self.wallet_generation = self.wallet_generation.wrapping_add(1);
+        self.bitcoin_preview = Arc::default();
         self.cctp_actions.clear();
         self.uniswap_quotes.clear();
     }
