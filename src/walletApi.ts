@@ -20,6 +20,8 @@ import type {
 } from "./types";
 
 export const walletApi = {
+  hasUniswapApiKey: () => invoke<boolean>("has_uniswap_api_key"),
+  setUniswapApiKey: (key: string | null) => invoke<void>("set_uniswap_api_key", { key }),
   getWallet: () => invoke<WalletSession>("get_wallet"),
   refreshPortfolio: () => invoke<WalletRefreshResult>("refresh_portfolio"),
   generateMnemonic: (wordCount?: number) =>

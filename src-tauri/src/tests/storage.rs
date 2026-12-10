@@ -164,7 +164,7 @@ fn encrypts_and_decrypts_wallet_payload() {
     let migrated = decrypt_wallet(&stored, wallet_password).unwrap();
     assert!(!migrated.wallet().use_crypto_symbols);
 
-    for version in [1, 18] {
+    for version in [1, 19] {
         stored.version = version;
         assert_eq!(
             decrypt_wallet(&stored, wallet_password).err().unwrap(),

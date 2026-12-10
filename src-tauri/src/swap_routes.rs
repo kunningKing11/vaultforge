@@ -3,12 +3,13 @@ use crate::operations::RouteNode;
 use crate::tx::evm::EvmCall;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RouteProvider {
     Jupiter,
     Lifi,
     Relay,
+    Uniswap,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "family", rename_all = "snake_case")]
@@ -25,6 +26,8 @@ pub(crate) enum RouteTransaction {
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct ApiSwap {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) uniswap_quote: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) solana_tokens: Option<crate::solana_swap_tokens::SwapTokens>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,16 +87,20 @@ pub(crate) fn validate_evm(
     let config = crate::registry::network_by_id(&operation.source_asset.network)
         .filter(|n| n.kind == "evm")
         .ok_or("Unsupported API swap source")?;
-    if api.provider != RouteProvider::Lifi
-        || operation.destination_asset.network != config.id
+    let router = match api.provider {
+        RouteProvider::Lifi => crate::tx::lifi::DIAMOND,
+        RouteProvider::Uniswap => crate::tx::uniswap_routing::router(config.chain_id()?)?,
+        _ => return Err("Unsupported EVM swap provider".into()),
+    };
+    if operation.destination_asset.network != config.id
         || operation.sender != operation.recipient
         || terms.chain_id != config.chain_id
         || terms.relay.is_some()
-        || !terms.router.eq_ignore_ascii_case(crate::tx::lifi::DIAMOND)
+        || !terms.router.eq_ignore_ascii_case(router)
         || !terms.quoter.is_empty()
         || terms.pool_fee.is_some()
     {
-        return Err("Unsupported LI.FI operation or changed network identity".into());
+        return Err("Unsupported API swap or changed network identity".into());
     }
     let token_in = operation
         .source_asset
@@ -120,14 +127,25 @@ pub(crate) fn validate_evm(
     if minimum < crate::providers::uniswap::minimum_output(expected, terms.slippage_bps)? {
         return Err("Saved LI.FI slippage terms changed".into());
     }
-    crate::tx::lifi::verify_call(
-        &api.evm_call()?,
-        &operation.sender,
-        token_in,
-        token_out,
-        amount,
-        minimum,
-    )?;
+    if api.provider == RouteProvider::Uniswap {
+        if api.uniswap_quote.is_none()
+            || token_identity(&config.id, token_in).is_none()
+            || token_identity(&config.id, token_out).is_none()
+            || !matches!(&api.transaction, RouteTransaction::Evm{to, value, ..}
+                if to.eq_ignore_ascii_case(router) && value == "0")
+        {
+            return Err("Saved Uniswap quote is incomplete".into());
+        }
+    } else {
+        crate::tx::lifi::verify_call(
+            &api.evm_call()?,
+            &operation.sender,
+            token_in,
+            token_out,
+            amount,
+            minimum,
+        )?;
+    }
     Ok((
         crate::uniswap::SwapIntent {
             api: Some(api.clone()),
@@ -269,7 +287,63 @@ pub(crate) async fn quote(
         None
     };
     let mut jupiter = None;
+    let mut uniswap_quote = None;
+    let mut uniswap_deadline = None;
     let (id, expected, minimum, transaction, tool) = match provider {
+        RouteProvider::Uniswap => {
+            if config.kind != "evm"
+                || token_identity(network, input).is_none()
+                || token_identity(network, output).is_none()
+            {
+                return Err("Hosted Uniswap currently requires two ERC-20 tokens".into());
+            }
+            let request = crate::providers::uniswap::UniswapQuoteRequest {
+                network_id: network,
+                token_in: input,
+                token_out: output,
+                sender: &sender,
+                amount: input_amount,
+            };
+            let validate =
+                |response| crate::providers::uniswap::check_hosted_quote(&request, response, bps);
+            let standard = async {
+                validate(
+                    crate::providers::uniswap::fetch_routing_quote(&request, bps, false).await?,
+                )
+            };
+            let preferred = if matches!(config.chain_id, Some(1 | 8453)) {
+                let (standard, guidestar) = futures_util::future::join(standard, async {
+                    validate(
+                        crate::providers::uniswap::fetch_routing_quote(&request, bps, true).await?,
+                    )
+                })
+                .await;
+                match (standard, guidestar) {
+                    (Ok(standard), Ok(guidestar)) if guidestar.1 >= standard.1 => Ok(guidestar),
+                    (Ok(standard), _) => Ok(standard),
+                    (Err(_), Ok(guidestar)) => Ok(guidestar),
+                    (Err(error), Err(_)) => Err(error),
+                }
+            } else {
+                standard.await
+            }?;
+            let (response, expected, minimum, deadline) = preferred;
+            let id = string(&response["requestId"], "Uniswap request ID")?.to_owned();
+            let router = crate::tx::uniswap_routing::router(config.chain_id()?)?;
+            uniswap_quote = Some(response);
+            uniswap_deadline = Some(deadline);
+            (
+                id,
+                expected,
+                minimum,
+                RouteTransaction::Evm {
+                    to: router.into(),
+                    data: String::new(),
+                    value: "0".into(),
+                },
+                "Uniswap".into(),
+            )
+        }
         RouteProvider::Jupiter => {
             if network != "solana" {
                 return Err("Jupiter requires same-chain Solana".into());
@@ -478,8 +552,10 @@ pub(crate) async fn quote(
     let deadline = jupiter
         .as_ref()
         .map(|terms| terms.deadline)
+        .or(uniswap_deadline)
         .unwrap_or_else(|| crate::uniswap::now() + 1200);
     let api = ApiSwap {
+        uniswap_quote,
         solana_tokens,
         delivery: None,
         jupiter,
@@ -488,7 +564,23 @@ pub(crate) async fn quote(
         route: route.clone(),
         transaction,
     };
-    let (approval_required, fee) = if network == "solana" {
+    let (approval_required, fee) = if provider == RouteProvider::Uniswap {
+        let spender = crate::tx::uniswap_routing::PERMIT2;
+        let allowed =
+            crate::providers::evm::fetch_evm_allowance(client, &config, input, &sender, spender)
+                .await?
+                .covers(input_amount);
+        let fee = if allowed {
+            0 // Estimate the swap after preparing its Permit2 signature.
+        } else {
+            let call = crate::tx::uniswap::build_approval_call(input, spender, input_amount)?;
+            crate::providers::evm::estimate_with_fee_headroom(
+                crate::providers::evm::estimate_evm_call(client, &config, &sender, &call).await?,
+            )?
+            .max_native_fee
+        };
+        (!allowed, fee)
+    } else if network == "solana" {
         (
             false,
             u128::from(
@@ -551,7 +643,8 @@ pub(crate) async fn quote(
         deadline,
         approval_required,
         approval_max_fee: approval_required.then(|| fee.to_string()),
-        swap_max_fee: (!approval_required).then(|| fee.to_string()),
+        swap_max_fee: (!approval_required && provider != RouteProvider::Uniswap)
+            .then(|| fee.to_string()),
         input_symbol: from.symbol,
         output_symbol: to.symbol,
         input_decimals: from.decimals,

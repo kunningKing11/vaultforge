@@ -9,6 +9,7 @@ pub(crate) mod solana;
 pub(crate) mod tron;
 pub(crate) mod tx_status;
 pub(crate) mod uniswap;
+pub(crate) mod uniswap_routing;
 pub(crate) mod xrpl;
 
 pub(crate) mod lifi;

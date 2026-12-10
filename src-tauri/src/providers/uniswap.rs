@@ -1,4 +1,5 @@
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::providers::evm::{
     EvmCallEstimate, estimate_evm_call, estimate_with_fee_headroom, verify_evm_chain,
@@ -217,49 +218,241 @@ fn positive_amount(value: &Value) -> Result<u128, String> {
         .ok_or_else(|| "Uniswap token amount is zero or exceeds supported range".into())
 }
 
+pub(crate) fn uniswap_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new("com.vaultforge.wallet", "uniswap-trading-api")
+        .map_err(|_| "The operating system credential store is unavailable".into())
+}
+
+pub(crate) async fn personal_uniswap_key() -> Result<Option<Zeroizing<String>>, String> {
+    tauri::async_runtime::spawn_blocking(|| match uniswap_entry()?.get_password() {
+        Ok(key) => Ok(Some(Zeroizing::new(key))),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err("Could not read the Uniswap API key from the credential store".into()),
+    })
+    .await
+    .map_err(|_| "Uniswap credential lookup failed".to_string())?
+}
+
+const UNISWAP_API_BASE: &str = "https://trade-api.gateway.uniswap.org/v1";
+const VAULTFORGE_UNISWAP_PROXY: &str = "https://vaultforge.com/api/uniswap/v1";
+
 pub(crate) async fn fetch_routing_quote(
-    client: &reqwest::Client,
-    api_key: &str,
-    network_id: &str,
-    token_in: &str,
-    token_out: &str,
-    sender: &str,
-    amount: u128,
-) -> Result<serde_json::Value, String> {
-    let deployment = deployment_for_network(network_id)?;
+    request: &UniswapQuoteRequest<'_>,
+    slippage_bps: u16,
+    guidestar: bool,
+) -> Result<Value, String> {
+    let key = personal_uniswap_key().await?;
+    let client = routing_client()?;
+    send_routing_request(routing_quote_request(
+        &client,
+        request,
+        slippage_bps,
+        guidestar,
+        key.as_ref().map(|key| key.as_str()),
+    )?)
+    .await
+}
 
-    let body = serde_json::json!({
-        "type": "EXACT_INPUT",
-        "amount": amount.to_string(),
-        "tokenInChainId": deployment.chain_id,
-        "tokenOutChainId": deployment.chain_id,
-        "tokenIn": token_in,
-        "tokenOut": token_out,
-        "swapper": sender,
-        "slippageTolerance": 0.5
+pub(crate) async fn fetch_routing_swap(
+    quote_response: &Value,
+    permit_signature: Option<&str>,
+    deadline: u64,
+) -> Result<Value, String> {
+    let key = personal_uniswap_key().await?;
+    let client = routing_client()?;
+    send_routing_request(routing_swap_request(
+        &client,
+        quote_response,
+        permit_signature,
+        deadline,
+        key.as_ref().map(|key| key.as_str()),
+    )?)
+    .await
+}
+
+pub(crate) fn check_hosted_quote(
+    request: &UniswapQuoteRequest<'_>,
+    response: Value,
+    slippage_bps: u16,
+) -> Result<(Value, u128, u128, u64), String> {
+    let quote = &response["quote"];
+    let chain = deployment_for_network(request.network_id)?.chain_id;
+    if response["routing"] != "CLASSIC"
+        || quote["tradeType"] != "EXACT_INPUT"
+        || quote["chainId"].as_u64() != Some(chain)
+        || nonzero_address(json_string(&quote["input"]["token"], "input token")?)?
+            != nonzero_address(request.token_in)?
+        || nonzero_address(json_string(&quote["output"]["token"], "output token")?)?
+            != nonzero_address(request.token_out)?
+        || nonzero_address(json_string(&quote["swapper"], "swapper")?)?
+            != nonzero_address(request.sender)?
+        || nonzero_address(json_string(&quote["output"]["recipient"], "recipient")?)?
+            != nonzero_address(request.sender)?
+        || positive_amount(&quote["input"]["amount"])? != request.amount
+    {
+        return Err("Hosted Uniswap quote differs from the requested trade".into());
+    }
+    let expected = positive_amount(&quote["output"]["amount"])?;
+    let minimum = minimum_output(expected, slippage_bps)?;
+    if minimum == 0 {
+        return Err("Uniswap minimum received is zero".into());
+    }
+    let response = serde_json::json!({
+        "requestId": json_string(&response["requestId"], "request ID")?,
+        "routing": "CLASSIC",
+        "quote": quote,
+        "permitData": response["permitData"],
     });
+    Ok((
+        response,
+        expected,
+        minimum,
+        crate::uniswap::now() + MAX_QUOTE_LIFETIME_SECS,
+    ))
+}
 
-    let response = client
-        .post("https://trade-api.gateway.uniswap.org/v1/quote")
-        .header("x-api-key", api_key)
-        .json(&body)
+pub(crate) fn hosted_swap_call(
+    response: &Value,
+    review: &crate::tx::uniswap_routing::ReviewedSwap<'_>,
+) -> Result<EvmCall, String> {
+    let swap = &response["swap"];
+    if swap["chainId"].as_u64() != Some(review.chain)
+        || nonzero_address(json_string(&swap["from"], "sender")?)?
+            != nonzero_address(review.sender)?
+    {
+        return Err("Uniswap calldata response changed sender or chain".into());
+    }
+    let value = json_string(&swap["value"], "native value")?;
+    if value != "0" && value != "0x0" {
+        return Err("Uniswap ERC-20 route requests an unexpected native payment".into());
+    }
+    let encoded = json_string(&swap["data"], "calldata")?
+        .strip_prefix("0x")
+        .filter(|data| data.len() <= 131_072)
+        .ok_or("Malformed Uniswap calldata")?;
+    let call = EvmCall {
+        to: json_string(&swap["to"], "router")?.into(),
+        data: hex::decode(encoded).map_err(|_| "Invalid Uniswap calldata hex")?,
+        value: 0,
+    };
+    crate::tx::uniswap_routing::verify_call(&call, review)?;
+    Ok(call)
+}
+
+fn routing_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|_| "Could not initialize the Uniswap HTTP client".into())
+}
+
+async fn send_routing_request(request: reqwest::RequestBuilder) -> Result<Value, String> {
+    let response = request
         .send()
         .await
-        .map_err(|error| format!("Uniswap quote request failed: {error}"))?;
-
+        .map_err(|_| "Uniswap Trading API request failed")?;
     if !response.status().is_success() {
         return Err(format!(
-            "Uniswap quote request returned HTTP {}",
+            "Uniswap Trading API returned HTTP {}",
             response.status()
         ));
     }
-
-    let json = response
-        .json::<serde_json::Value>()
+    response
+        .json()
         .await
-        .map_err(|error| format!("Invalid Uniswap quote response: {error}"))?;
+        .map_err(|_| "Invalid Uniswap Trading API response".into())
+}
 
-    Ok(json)
+fn routing_swap_request(
+    client: &reqwest::Client,
+    quote_response: &Value,
+    permit_signature: Option<&str>,
+    deadline: u64,
+    key: Option<&str>,
+) -> Result<reqwest::RequestBuilder, String> {
+    if quote_response["routing"].as_str() != Some("CLASSIC") {
+        return Err("Uniswap swap requires a CLASSIC AMM quote".into());
+    }
+    let quote = quote_response
+        .get("quote")
+        .filter(|quote| quote.is_object())
+        .ok_or("Missing Uniswap AMM quote")?;
+    let permit_data = quote_response
+        .get("permitData")
+        .filter(|value| !value.is_null());
+    let mut body = serde_json::json!({
+        "quote": quote,
+        "deadline": deadline,
+        "simulateTransaction": true,
+    });
+    match (permit_data, permit_signature) {
+        (Some(permit), Some(signature)) if permit.is_object() && !signature.is_empty() => {
+            body["permitData"] = permit.clone();
+            body["signature"] = Value::String(signature.into());
+        }
+        (None, None) => {}
+        _ => {
+            return Err(
+                "Uniswap swap requires both Permit2 data and its signature, or neither".into(),
+            );
+        }
+    }
+    Ok(routing_request(client, "swap", key)?.json(&body))
+}
+
+fn routing_quote_request(
+    client: &reqwest::Client,
+    request: &UniswapQuoteRequest<'_>,
+    slippage_bps: u16,
+    guidestar: bool,
+    key: Option<&str>,
+) -> Result<reqwest::RequestBuilder, String> {
+    let deployment = deployment_for_network(request.network_id)?;
+    if guidestar && !matches!(deployment.chain_id, 1 | 8453) {
+        return Err("Guidestar is unavailable on the selected network".into());
+    }
+    let body = serde_json::json!({
+        "type": "EXACT_INPUT",
+        "amount": request.amount.to_string(),
+        "tokenInChainId": deployment.chain_id,
+        "tokenOutChainId": deployment.chain_id,
+        "tokenIn": request.token_in,
+        "tokenOut": request.token_out,
+        "swapper": request.sender,
+        "recipient": request.sender,
+        "slippageTolerance": f64::from(slippage_bps) / 100.0,
+        "protocols": ["V2", "V3"],
+        "permitAmount": "EXACT",
+    });
+
+    let mut request = routing_request(client, "quote", key)?;
+    if guidestar {
+        request = request
+            .header("x-api-experimental", "true")
+            .header("x-universal-router-swapsteps", "true");
+    }
+    Ok(request.json(&body))
+}
+
+fn routing_request(
+    client: &reqwest::Client,
+    endpoint: &str,
+    key: Option<&str>,
+) -> Result<reqwest::RequestBuilder, String> {
+    let request = if let Some(key) = key {
+        let mut header = reqwest::header::HeaderValue::from_str(key)
+            .map_err(|_| "Invalid saved Uniswap API key")?;
+        header.set_sensitive(true);
+        client
+            .post(format!("{UNISWAP_API_BASE}/{endpoint}"))
+            .header("x-api-key", header)
+    } else {
+        client.post(format!("{VAULTFORGE_UNISWAP_PROXY}/{endpoint}"))
+    };
+    Ok(request
+        .header("accept", "application/json")
+        .header("x-universal-router-version", "2.1.2"))
 }
 
 #[cfg(test)]
@@ -342,7 +535,13 @@ impl crate::uniswap::SwapProvider for LiveSwapProvider<'_> {
         {
             return Ok(true);
         }
-        let router = if intent.api.is_some() {
+        let router = if intent
+            .api
+            .as_ref()
+            .is_some_and(|api| api.provider == crate::swap_routes::RouteProvider::Uniswap)
+        {
+            crate::tx::uniswap_routing::PERMIT2
+        } else if intent.api.is_some() {
             crate::tx::lifi::DIAMOND
         } else if intent.relay.is_some() {
             crate::providers::relay::DEPOSITORY

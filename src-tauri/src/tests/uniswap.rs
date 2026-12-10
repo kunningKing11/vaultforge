@@ -54,6 +54,23 @@ impl SwapProvider for MockProvider {
             amount_out: self.output.load(Ordering::SeqCst).into(),
         })
     }
+    async fn hosted_swap(
+        &self,
+        quote: &serde_json::Value,
+        signature: Option<&str>,
+        deadline: u64,
+    ) -> Result<serde_json::Value, String> {
+        let quote = &quote["quote"];
+        Ok(crate::tx::uniswap_routing::tests::fixture_swap(
+            quote["swapper"].as_str().unwrap(),
+            INPUT,
+            OUTPUT,
+            1_000_000,
+            1_990_000,
+            deadline,
+            signature.expect("Permit2 signature must be signed only during preparation"),
+        ))
+    }
     async fn allowance(&self, _: &SwapIntent) -> Result<bool, String> {
         Ok(self.allowed.load(Ordering::SeqCst))
     }
@@ -549,7 +566,7 @@ fn comparison_keeps_either_working_provider_and_reports_both_failures() {
     let relay_only =
         collect_quotes(Ok(quote.clone()), Some(Err("no Uniswap pool".into()))).unwrap();
     assert_eq!(relay_only.quotes.len(), 1);
-    assert_eq!(relay_only.unavailable[0].provider, "Uniswap V3");
+    assert_eq!(relay_only.unavailable[0].provider, "Uniswap");
     let direct_only = collect_quotes(Err("Relay unavailable".into()), Some(Ok(quote))).unwrap();
     assert_eq!(direct_only.quotes.len(), 1);
     assert_eq!(direct_only.unavailable[0].provider, "Relay");
@@ -557,7 +574,7 @@ fn comparison_keeps_either_working_provider_and_reports_both_failures() {
         .err()
         .unwrap();
     assert!(error.contains("Relay: offline"));
-    assert!(error.contains("Uniswap V3: no pool"));
+    assert!(error.contains("Uniswap: no pool"));
 }
 
 #[test]
@@ -613,18 +630,18 @@ fn direct_quotes_only_run_for_same_chain_erc20_pairs() {
     for source in networks {
         for destination in networks {
             assert_eq!(
-                direct_quote_eligible(source, destination, INPUT, OUTPUT),
+                hosted_quote_eligible(source, destination, INPUT, OUTPUT),
                 source == destination
             );
         }
-        assert!(!direct_quote_eligible(
+        assert!(!hosted_quote_eligible(
             source,
             source,
             "0x0000000000000000000000000000000000000000",
             OUTPUT
         ));
     }
-    assert!(!direct_quote_eligible("solana", "solana", INPUT, OUTPUT));
+    assert!(!hosted_quote_eligible("solana", "solana", INPUT, OUTPUT));
 }
 
 #[test]
@@ -793,6 +810,119 @@ fn finalized_failure_is_terminal_but_included_failure_keeps_protection() {
 }
 
 #[test]
+fn hosted_uniswap_approves_permit2_then_persists_and_submits_router_calldata() {
+    use crate::swap_routes::{ApiSwap, RouteProvider, RouteTransaction};
+    use crate::tx::uniswap_routing::{PERMIT2, router};
+    use serde_json::json;
+
+    let directory = temp_dir("hosted-uniswap");
+    let state = state(&directory);
+    let provider = MockProvider::default();
+    let runtime = runtime();
+    provider.allowed.store(false, Ordering::SeqCst);
+    let sender = state.lock().unwrap().wallet.as_ref().unwrap().addresses["evm"].clone();
+    let deadline = now() + 600;
+    let quote_response = json!({
+        "requestId": "fixture",
+        "routing": "CLASSIC",
+        "quote": {
+            "chainId": 8453,
+            "tradeType": "EXACT_INPUT",
+            "swapper": sender,
+            "input": {"token": INPUT, "amount": "1000000"},
+            "output": {"token": OUTPUT, "recipient": sender, "amount": "2000000"},
+        },
+        "permitData": {
+            "domain": {"name": "Permit2", "chainId": 8453, "verifyingContract": PERMIT2},
+            "values": {
+                "details": {"token": INPUT, "amount": "1000000", "expiration": deadline, "nonce": "0"},
+                "spender": router(8453).unwrap(), "sigDeadline": deadline,
+            },
+        },
+    });
+    let request = crate::providers::uniswap::UniswapQuoteRequest {
+        network_id: "base",
+        token_in: INPUT,
+        token_out: OUTPUT,
+        sender: &sender,
+        amount: 1_000_000,
+    };
+    let (quote_response, output, minimum, _) =
+        crate::providers::uniswap::check_hosted_quote(&request, quote_response, 50).unwrap();
+    assert_eq!((output, minimum), (2_000_000, 1_990_000));
+    let mut quote = comparison_quote();
+    quote.sender = sender;
+    quote.approval_required = true;
+    quote.approval_max_fee = Some("42000".into());
+    quote.swap_max_fee = None;
+    quote.deadline = deadline;
+    quote.pool_fee = None;
+    quote.api = Some(ApiSwap {
+        uniswap_quote: Some(quote_response),
+        solana_tokens: None,
+        delivery: None,
+        jupiter: None,
+        provider: RouteProvider::Uniswap,
+        request_id: "fixture".into(),
+        route: vec![],
+        transaction: RouteTransaction::Evm {
+            to: router(8453).unwrap().into(),
+            data: String::new(),
+            value: "0".into(),
+        },
+    });
+    state
+        .lock()
+        .unwrap()
+        .uniswap_quotes
+        .insert(quote.id.clone(), quote.clone());
+    let id = create_swap_operation(&state, &quote.id)
+        .unwrap()
+        .operation_id;
+    let approval = runtime
+        .block_on(prepare_swap(&state, &provider, &id))
+        .unwrap();
+    let attempt = operation(&state, &id).attempts[0].clone();
+    assert_eq!(attempt.step, TransactionStep::Approval);
+    assert_eq!(
+        attempt.evm_context.unwrap().data,
+        hex::encode(build_approval_call(INPUT, PERMIT2, 1_000_000).unwrap().data)
+    );
+    runtime
+        .block_on(submit_swap(&state, &provider, &id, &approval.tx_hash))
+        .unwrap();
+
+    observe(
+        &provider,
+        &approval.tx_hash,
+        Execution::Succeeded,
+        Finality::Included,
+    );
+    provider.allowed.store(true, Ordering::SeqCst);
+    provider.nonce.store(8, Ordering::SeqCst);
+    let send = runtime
+        .block_on(prepare_swap(&state, &provider, &id))
+        .unwrap();
+    let path = state.lock().unwrap().storage_path.clone();
+    let envelope = read_stored_wallet(&path).unwrap().unwrap();
+    assert_eq!(envelope.version, 18);
+    let saved = operation(&state, &id);
+    let attempt = saved.attempts.last().unwrap();
+    let call = validate_attempt(&saved, attempt).unwrap();
+    assert_eq!(call.to, router(8453).unwrap());
+    assert_eq!(
+        hex::encode(call.data),
+        attempt.evm_context.as_ref().unwrap().data
+    );
+    assert_eq!(provider.broadcasts.lock().unwrap().len(), 1);
+    runtime
+        .block_on(submit_swap(&state, &provider, &id, &send.tx_hash))
+        .unwrap();
+    assert_eq!(provider.broadcasts.lock().unwrap().len(), 2);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn insufficient_live_balances_and_higher_fees_prevent_signing() {
     for scenario in ["native", "token", "fee"] {
         let directory = temp_dir("swap-funds");
@@ -840,6 +970,7 @@ fn lifi_uses_saved_intent_through_native_evm_signing_and_finality() {
         .copy_from_slice(&crate::tx::evm::evm_address_word(&quote.sender).unwrap());
     quote.pool_fee = None;
     quote.api = Some(crate::swap_routes::ApiSwap {
+        uniswap_quote: None,
         solana_tokens: None,
         delivery: None,
         jupiter: None,

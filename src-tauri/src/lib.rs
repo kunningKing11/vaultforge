@@ -77,6 +77,8 @@ pub fn run() {
             commands::wallet::get_wallet,
             commands::wallet::generate_mnemonic_cmd,
             commands::market::refresh_portfolio,
+            commands::provider_credentials::has_uniswap_api_key,
+            commands::provider_credentials::set_uniswap_api_key,
             commands::wallet::update_wallet_settings,
             commands::wallet::save_contact,
             commands::wallet::delete_contact,

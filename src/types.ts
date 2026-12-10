@@ -385,7 +385,7 @@ export type SolanaSwapToken = {
 export type ApiSwap = {
   solana_tokens?: { input: SolanaSwapToken; output: SolanaSwapToken } | null;
   delivery?: { signature: string; slot: number; net_output: string } | null;
-  provider: "jupiter" | "lifi" | "relay";
+  provider: "jupiter" | "lifi" | "relay" | "uniswap";
   jupiter?: {
     order: {
       request_id: string;

@@ -246,6 +246,7 @@ fn setup() -> (std::path::PathBuf, Arc<Mutex<AppState>>, String) {
     })
     .collect();
     let api = ApiSwap {
+        uniswap_quote: None,
         solana_tokens: None,
         delivery: None,
         jupiter: None,

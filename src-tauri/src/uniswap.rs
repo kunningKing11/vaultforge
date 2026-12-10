@@ -60,6 +60,14 @@ pub(crate) trait SwapProvider {
         intent: &SwapIntent,
         fee: Option<u32>,
     ) -> impl Future<Output = Result<PoolQuote, String>> + Send;
+    fn hosted_swap(
+        &self,
+        quote: &serde_json::Value,
+        signature: Option<&str>,
+        deadline: u64,
+    ) -> impl Future<Output = Result<serde_json::Value, String>> + Send {
+        crate::providers::uniswap::fetch_routing_swap(quote, signature, deadline)
+    }
     fn allowance(&self, intent: &SwapIntent) -> impl Future<Output = Result<bool, String>> + Send;
     fn balances(
         &self,
@@ -219,6 +227,10 @@ fn request(intent: &SwapIntent) -> UniswapQuoteRequest<'_> {
 fn swap_call(intent: &SwapIntent, data: &SwapData) -> Result<EvmCall, String> {
     if let Some(api) = &intent.api {
         let call = api.evm_call()?;
+        if api.provider == crate::swap_routes::RouteProvider::Uniswap {
+            crate::tx::uniswap_routing::verify_call(&call, &hosted_review(intent, data)?)?;
+            return Ok(call);
+        }
         crate::tx::lifi::verify_call(
             &call,
             &intent.sender,
@@ -266,6 +278,79 @@ fn swap_call(intent: &SwapIntent, data: &SwapData) -> Result<EvmCall, String> {
         now(),
     )?;
     Ok(call)
+}
+
+fn hosted_review<'a>(
+    intent: &'a SwapIntent,
+    data: &SwapData,
+) -> Result<crate::tx::uniswap_routing::ReviewedSwap<'a>, String> {
+    Ok(crate::tx::uniswap_routing::ReviewedSwap {
+        chain: intent.network.chain_id()?,
+        sender: &intent.sender,
+        input: &intent.token_in,
+        output: &intent.token_out,
+        amount: intent.amount,
+        minimum: amount(&data.minimum_received)?,
+        deadline: data.deadline,
+    })
+}
+
+fn approval_spender<'a>(intent: &SwapIntent, data: &'a SwapData) -> &'a str {
+    if intent
+        .api
+        .as_ref()
+        .is_some_and(|api| api.provider == crate::swap_routes::RouteProvider::Uniswap)
+    {
+        crate::tx::uniswap_routing::PERMIT2
+    } else {
+        &data.router
+    }
+}
+
+async fn prepare_hosted_uniswap_call(
+    state: &Mutex<AppState>,
+    provider: &(impl SwapProvider + Sync),
+    generation: u64,
+    operation: &Operation,
+    intent: &SwapIntent,
+    data: &SwapData,
+) -> Result<EvmCall, String> {
+    let review = hosted_review(intent, data)?;
+    let quote = intent
+        .api
+        .as_ref()
+        .and_then(|api| api.uniswap_quote.as_ref())
+        .ok_or("Saved Uniswap quote missing")?;
+    let signature = if let Some(permit) = quote.get("permitData").filter(|permit| !permit.is_null())
+    {
+        let state = state.lock().map_err(|_| "State lock failed")?;
+        check_snapshot(&state, generation, operation)?;
+        let wallet = state.wallet.as_ref().ok_or("Wallet closed")?;
+        let key = signing_key_from_mnemonic(&wallet.mnemonic, &wallet.bip39_passphrase)?;
+        let public = key.verifying_key().to_sec1_point(false);
+        let sender = format!(
+            "0x{}",
+            hex::encode(&Keccak256::digest(&public.as_bytes()[1..])[12..])
+        );
+        if !sender.eq_ignore_ascii_case(review.sender) {
+            return Err("Signing key does not match Uniswap swapper".into());
+        }
+        Some(crate::tx::uniswap_routing::sign_permit(
+            permit,
+            &key,
+            review.chain,
+            review.input,
+            review.amount,
+            review.deadline,
+            now(),
+        )?)
+    } else {
+        None
+    };
+    let response = provider
+        .hosted_swap(quote, signature.as_deref(), review.deadline)
+        .await?;
+    crate::providers::uniswap::hosted_swap_call(&response, &review)
 }
 
 /// Validates persisted identity against the current pinned deployment, not just a ticker.
@@ -702,6 +787,7 @@ pub(crate) fn get_state(state: &Mutex<AppState>) -> Result<UniswapState, String>
 
 /// Read a quote without signing or writing wallet storage. Cache it by an opaque ID
 /// so creation cannot silently accept altered frontend terms or duplicate a retry.
+#[cfg(test)]
 pub(crate) async fn quote_swap<P: SwapProvider + Sync>(
     state: &Mutex<AppState>,
     provider: &P,
@@ -1171,20 +1257,30 @@ pub(crate) async fn prepare_swap<P: SwapProvider + Sync>(
         return Err("Swap quote expired; cancel and request a fresh quote".into());
     }
     let allowed = provider.allowance(&intent).await?;
+    let hosted = intent
+        .api
+        .as_ref()
+        .is_some_and(|api| api.provider == crate::swap_routes::RouteProvider::Uniswap);
     let (step, call, budget) = if allowed {
-        check_live_pool(provider, &intent, data).await?;
-        (
-            TransactionStep::Send,
-            swap_call(&intent, data)?,
-            data.swap_fee_budget.as_deref(),
-        )
+        let call = if hosted {
+            prepare_hosted_uniswap_call(state, provider, generation, &operation, &intent, data)
+                .await?
+        } else {
+            check_live_pool(provider, &intent, data).await?;
+            swap_call(&intent, data)?
+        };
+        (TransactionStep::Send, call, data.swap_fee_budget.as_deref())
     } else {
         if !operation.attempts.is_empty() {
             return Err("Approval completed but spending permission is still insufficient".into());
         }
         (
             TransactionStep::Approval,
-            build_approval_call(&intent.token_in, &data.router, intent.amount)?,
+            build_approval_call(
+                &intent.token_in,
+                approval_spender(&intent, data),
+                intent.amount,
+            )?,
             data.approval_fee_budget.as_deref(),
         )
     };
@@ -1202,6 +1298,10 @@ pub(crate) async fn prepare_swap<P: SwapProvider + Sync>(
         estimate.max_native_fee,
     )?;
     let pending_nonce = provider.nonce(&intent).await?;
+    if data.deadline <= now() {
+        return Err("Swap quote expired during preparation".into());
+    }
+
     let mut state = state.lock().map_err(|_| "State lock failed")?;
     check_snapshot(&state, generation, &operation)?;
     let existing = state
@@ -1265,6 +1365,23 @@ pub(crate) async fn prepare_swap<P: SwapProvider + Sync>(
             }),
         };
         let mut after = operation.clone();
+        if hosted && step == TransactionStep::Send {
+            let api = after
+                .swap
+                .as_mut()
+                .and_then(|terms| terms.api.as_mut())
+                .ok_or("Saved Uniswap terms missing")?;
+            let context = attempt
+                .evm_context
+                .as_ref()
+                .ok_or("Saved call context missing")?;
+            api.transaction = crate::swap_routes::RouteTransaction::Evm {
+                to: context.to.clone(),
+                data: format!("0x{}", context.data),
+                value: context.value.clone(),
+            };
+        }
+
         after.step = if step == TransactionStep::Approval {
             OperationStep::Approval
         } else {
@@ -1289,9 +1406,11 @@ fn validate_attempt(
 ) -> Result<EvmCall, String> {
     let (intent, data) = validate_operation(operation)?;
     let call = match attempt.step {
-        TransactionStep::Approval => {
-            build_approval_call(&intent.token_in, &data.router, intent.amount)?
-        }
+        TransactionStep::Approval => build_approval_call(
+            &intent.token_in,
+            approval_spender(&intent, data),
+            intent.amount,
+        )?,
         TransactionStep::Send => swap_call(&intent, data)?,
         _ => return Err("Unsupported swap transaction step".into()),
     };
@@ -1905,7 +2024,7 @@ pub(crate) struct UniswapComparison {
     pub(crate) unavailable: Vec<UniswapQuoteError>,
 }
 
-fn direct_quote_eligible(source: &str, destination: &str, token_in: &str, token_out: &str) -> bool {
+fn hosted_quote_eligible(source: &str, destination: &str, token_in: &str, token_out: &str) -> bool {
     source == destination
         && token_identity(token_in).is_some()
         && token_identity(token_out).is_some()
@@ -1913,7 +2032,7 @@ fn direct_quote_eligible(source: &str, destination: &str, token_in: &str, token_
 }
 
 /// Quote eligible providers independently. A failed provider must not discard a
-/// working alternative, and direct Uniswap is never called across chains.
+/// working alternative, and Uniswap is never called across chains.
 pub(crate) async fn compare_quotes(
     state: &Mutex<AppState>,
     client: &reqwest::Client,
@@ -1959,13 +2078,14 @@ pub(crate) async fn compare_quotes(
         });
     }
     let direct = async {
-        if !direct_quote_eligible(source, destination, token_in, token_out) {
+        if !hosted_quote_eligible(source, destination, token_in, token_out) {
             return None;
         }
         Some(
-            quote_swap(
+            crate::swap_routes::quote(
                 state,
-                &crate::providers::uniswap::LiveSwapProvider { client },
+                client,
+                crate::swap_routes::RouteProvider::Uniswap,
                 source,
                 token_in,
                 token_out,
@@ -2093,18 +2213,15 @@ pub(crate) async fn compare_quotes(
     let jupiter =
         jupiter.unwrap_or_else(|_| Some(Err("Jupiter quote timed out; refresh to retry".into())));
     let relay = relay.unwrap_or_else(|_| Err("Relay quote timed out; refresh to retry".into()));
-    let direct = direct.unwrap_or_else(|_| {
-        Some(Err(
-            "Direct Uniswap quote timed out; refresh to retry".into()
-        ))
-    });
+    let direct =
+        direct.unwrap_or_else(|_| Some(Err("Uniswap quote timed out; refresh to retry".into())));
     let lifi = lifi.unwrap_or_else(|_| Err("LI.FI quote timed out; refresh to retry".into()));
     let cctp =
         cctp.unwrap_or_else(|_| Some(Err("Circle CCTP quote timed out; refresh to retry".into())));
     let comparison = collect_comparison(
         vec![
             ("Relay", Some(relay)),
-            ("Uniswap V3", direct),
+            ("Uniswap", direct),
             ("LI.FI", Some(lifi)),
             ("Jupiter", jupiter),
         ],
@@ -2140,7 +2257,7 @@ fn collect_quotes(
     relay: Result<UniswapQuote, String>,
     direct: Option<Result<UniswapQuote, String>>,
 ) -> Result<UniswapComparison, String> {
-    collect_provider_quotes(vec![("Relay", Some(relay)), ("Uniswap V3", direct)])
+    collect_provider_quotes(vec![("Relay", Some(relay)), ("Uniswap", direct)])
 }
 
 #[cfg(test)]

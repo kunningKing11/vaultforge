@@ -135,6 +135,7 @@ import {
 } from "./model";
 import { PasswordInput } from "./PasswordInput";
 import { PortfolioAllocation } from "./PortfolioAllocation";
+import { ProviderCredentials } from "./ProviderCredentials";
 import { RecipientField } from "./RecipientField";
 import { RelativeTime } from "./RelativeTime";
 import { SelectionIcon } from "./SelectionIcon";
@@ -3500,6 +3501,7 @@ function SettingsView({
           </ShortcutButton>
         </VStack>
       </form>
+      <ProviderCredentials />
       <Box borderedTop paddingTop={3} width="100%">
         <HStack
           alignItems="center"

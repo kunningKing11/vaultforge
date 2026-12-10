@@ -209,6 +209,69 @@ fn estimates_live_fees_for_the_verified_call_with_headroom() {
 }
 
 #[test]
+fn hosted_quote_never_sends_a_personal_key_and_guidestar_is_explicit() {
+    let client = reqwest::Client::new();
+    for (key, host) in [
+        (None, "vaultforge.com"),
+        (Some("fixture-key"), "trade-api.gateway.uniswap.org"),
+    ] {
+        for guidestar in [false, true] {
+            let quote = super::routing_quote_request(&client, &request(), 75, guidestar, key)
+                .unwrap()
+                .build()
+                .unwrap();
+            assert_eq!(quote.url().host_str(), Some(host));
+            assert_eq!(
+                quote.headers().get("x-api-key").map(|header| {
+                    assert!(header.is_sensitive());
+                    header.to_str().unwrap()
+                }),
+                key
+            );
+            assert_eq!(
+                quote.headers().contains_key("x-api-experimental"),
+                guidestar
+            );
+            assert_eq!(
+                quote.headers().contains_key("x-universal-router-swapsteps"),
+                guidestar
+            );
+            let body: Value =
+                serde_json::from_slice(quote.body().unwrap().as_bytes().unwrap()).unwrap();
+            assert_eq!(body["amount"], "1000000");
+            assert_eq!(body["slippageTolerance"], 0.75);
+        }
+    }
+}
+
+#[test]
+fn hosted_swap_builds_the_documented_permit_payload() {
+    let client = reqwest::Client::new();
+    let mut response = json!({"routing": "CLASSIC", "quote": {"quoteId": "fixture"}});
+    let parse = |request: reqwest::RequestBuilder| {
+        let request = request.build().unwrap();
+        assert_eq!(
+            request.url().as_str(),
+            "https://vaultforge.com/api/uniswap/v1/swap"
+        );
+        assert!(!request.headers().contains_key("x-api-key"));
+        assert!(!request.headers().contains_key("x-api-experimental"));
+        serde_json::from_slice::<Value>(request.body().unwrap().as_bytes().unwrap()).unwrap()
+    };
+    assert_eq!(
+        parse(super::routing_swap_request(&client, &response, None, NOW, None).unwrap()),
+        json!({"quote": response["quote"], "deadline": NOW, "simulateTransaction": true})
+    );
+    response["permitData"] = json!({"values": {"details": {"amount": "1000000"}}});
+    assert!(super::routing_swap_request(&client, &response, None, NOW, None).is_err());
+    let body = parse(
+        super::routing_swap_request(&client, &response, Some("0xfixture"), NOW, None).unwrap(),
+    );
+    assert_eq!(body["permitData"], response["permitData"]);
+    assert_eq!(body["signature"], "0xfixture");
+}
+
+#[test]
 fn rejects_expired_and_overlong_deadlines() {
     for deadline in [NOW - 1, NOW, NOW + 1201, u64::MAX] {
         let (quote, mut swap) = fixture();

@@ -140,7 +140,7 @@ fn write_wallet_atomically(path: &Path, contents: &[u8]) -> Result<(), String> {
     result
 }
 
-/// Encrypts a wallet with a fresh nonce; operation-aware wallets use version 17.
+/// Version 18 adds hosted Uniswap operation records.
 pub(crate) fn encrypt_wallet(
     wallet: &Wallet,
     key: &[u8; 32],
@@ -179,7 +179,17 @@ pub(crate) fn encrypt_wallet(
     let ciphertext = ciphertext.map_err(|_| "Failed to encrypt wallet")?;
 
     Ok(StoredWalletFile {
-        version: 17,
+        version: if wallet.operations.iter().any(|operation| {
+            operation
+                .swap
+                .as_ref()
+                .and_then(|terms| terms.api.as_ref())
+                .is_some_and(|api| api.provider == crate::swap_routes::RouteProvider::Uniswap)
+        }) {
+            18
+        } else {
+            17
+        },
         wallet_name: wallet.name.clone(),
         network: "ethereum".to_string(),
         salt: BASE64.encode(salt),
@@ -188,12 +198,12 @@ pub(crate) fn encrypt_wallet(
     })
 }
 
-/// Decrypts stored versions 2–17, filling preferences absent from older payloads.
+/// Decrypts stored versions 2–18, filling preferences absent from older payloads.
 pub(crate) fn decrypt_wallet(
     stored: &StoredWalletFile,
     wallet_password: &str,
 ) -> Result<DecryptedWallet, String> {
-    if !matches!(stored.version, 2..=17) {
+    if !matches!(stored.version, 2..=18) {
         return Err("Unsupported wallet version".to_string());
     }
     let salt = BASE64
