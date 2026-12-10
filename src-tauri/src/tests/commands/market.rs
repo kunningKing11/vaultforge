@@ -35,6 +35,54 @@ fn does_not_reuse_prices_from_another_same_symbol_asset() {
 }
 
 #[test]
+fn dynamic_token_prices_overlap_with_a_bound_and_keep_partial_results() {
+    use crate::dto::AssetIdentity;
+    use crate::providers::prices::TokenMetadata;
+    use std::{cell::Cell, time::Duration};
+
+    let requests = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(|address| {
+            (
+                AssetIdentity::new("solana", Some(address)),
+                address.to_string(),
+            )
+        })
+        .collect();
+    let active = &Cell::new(0);
+    let peak = &Cell::new(0);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (prices, failures) = runtime.block_on(super::fetch_dynamic_token_prices(
+        requests,
+        |_, address| async move {
+            active.set(active.get() + 1);
+            peak.set(peak.get().max(active.get()));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            active.set(active.get() - 1);
+            if address == "b" {
+                return Err("unavailable".into());
+            }
+            Ok(TokenMetadata {
+                symbol: address.clone(),
+                name: address.clone(),
+                decimals: None,
+                price_usd: (address != "c").then_some(1.0),
+            })
+        },
+    ));
+    assert_eq!(peak.get(), 2);
+    assert_eq!(prices.len(), 3);
+    assert_eq!(
+        prices[&AssetIdentity::new("solana", Some("c"))].price_usd,
+        None
+    );
+    assert_eq!(failures.into_iter().collect::<Vec<_>>(), ["solana"]);
+}
+
+#[test]
 fn failed_exchange_rate_refresh_keeps_the_cached_rate() {
     let mut warnings = vec![];
 

@@ -1,3 +1,4 @@
+use futures_util::{StreamExt, future::join, stream};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 use tauri::State;
@@ -94,32 +95,37 @@ pub(crate) async fn refresh_wallet_portfolio(
     fiat_currency: FiatCurrency,
     cached_usd_exchange_rate: f64,
 ) -> PortfolioRefresh {
-    let refreshed = fetch_portfolio_assets(
-        client,
-        addresses,
-        cached_assets,
-        enabled_networks,
-        bitcoin_account,
+    let balances_and_prices = async {
+        let refreshed = fetch_portfolio_assets(
+            client,
+            addresses,
+            cached_assets,
+            enabled_networks,
+            bitcoin_account,
+        )
+        .await;
+        let mut assets = refreshed.assets;
+        preserve_cached_market_data(&mut assets, cached_assets);
+        let mut warnings: Vec<RefreshWarning> = refreshed
+            .failed_networks
+            .into_iter()
+            .map(balance_warning)
+            .collect();
+        warnings.extend(refresh_asset_prices(client, &mut assets).await);
+        (assets, warnings, refreshed.bitcoin_account)
+    };
+    let ((assets, mut warnings, bitcoin_account), exchange_rate) = join(
+        balances_and_prices,
+        fetch_usd_exchange_rate(client, fiat_currency),
     )
     .await;
-    let mut assets = refreshed.assets;
-    preserve_cached_market_data(&mut assets, cached_assets);
-    let mut warnings: Vec<RefreshWarning> = refreshed
-        .failed_networks
-        .into_iter()
-        .map(balance_warning)
-        .collect();
-    warnings.extend(refresh_asset_prices(client, &mut assets).await);
-    let usd_exchange_rate = exchange_rate_or_cached(
-        fetch_usd_exchange_rate(client, fiat_currency).await,
-        cached_usd_exchange_rate,
-        &mut warnings,
-    );
+    let usd_exchange_rate =
+        exchange_rate_or_cached(exchange_rate, cached_usd_exchange_rate, &mut warnings);
 
     PortfolioRefresh {
         assets,
         warnings,
-        bitcoin_account: refreshed.bitcoin_account,
+        bitcoin_account,
         usd_exchange_rate,
     }
 }
@@ -152,45 +158,42 @@ pub(crate) async fn refresh_asset_prices(
             ids
         },
     );
-    let mut warnings = vec![];
-    let mut market_prices_failed = false;
-    let prices = if price_ids.is_empty() {
-        CoinGeckoPriceResponse::new()
-    } else {
-        match fetch_market_prices(client, &price_ids).await {
-            Ok(prices) => prices,
-            Err(_) => {
-                warnings.push(value_warning("Market prices"));
-                market_prices_failed = true;
-                CoinGeckoPriceResponse::new()
-            }
+    let market = async {
+        if price_ids.is_empty() {
+            Ok(CoinGeckoPriceResponse::new())
+        } else {
+            fetch_market_prices(client, &price_ids).await
         }
     };
-
-    let mut dynamic_tokens = HashMap::<AssetIdentity, TokenMetadata>::new();
-    let mut failed_token_networks = BTreeSet::new();
-    for asset in assets.iter() {
-        if price_id_for_asset(asset).is_some() || asset.balance == "0" {
-            continue;
-        }
-        let Some(token_address) = asset.token_address.as_deref() else {
-            continue;
-        };
-        match fetch_token_metadata(client, &asset.network, token_address).await {
-            Ok(metadata) => {
-                if metadata.price_usd.is_none() {
-                    failed_token_networks.insert(asset.network.clone());
-                }
-                dynamic_tokens.insert(
-                    AssetIdentity::new(&asset.network, Some(token_address)),
-                    metadata,
-                );
+    let mut seen = std::collections::HashSet::new();
+    let token_requests: Vec<_> = assets
+        .iter()
+        .filter_map(|asset| {
+            if price_id_for_asset(asset).is_some() || asset.balance == "0" {
+                return None;
             }
-            Err(_) => {
-                failed_token_networks.insert(asset.network.clone());
-            }
-        }
+            let address = asset.token_address.as_deref()?;
+            let identity = AssetIdentity::new(&asset.network, Some(address));
+            seen.insert(identity.clone())
+                .then_some((identity, address.to_owned()))
+        })
+        .collect();
+    let (prices, (dynamic_tokens, failed_token_networks)) = join(
+        market,
+        fetch_dynamic_token_prices(
+            token_requests,
+            |network: String, address: String| async move {
+                fetch_token_metadata(client, &network, &address).await
+            },
+        ),
+    )
+    .await;
+    let mut warnings = vec![];
+    let market_prices_failed = prices.is_err();
+    if market_prices_failed {
+        warnings.push(value_warning("Market prices"));
     }
+    let prices = prices.unwrap_or_default();
 
     let mut missing_simple_prices = false;
     for asset in assets {
@@ -216,6 +219,41 @@ pub(crate) async fn refresh_asset_prices(
         warnings.push(value_warning("Market prices"));
     }
     warnings
+}
+
+const TOKEN_PRICE_CONCURRENCY: usize = 2;
+
+async fn fetch_dynamic_token_prices<Fut>(
+    requests: Vec<(AssetIdentity, String)>,
+    fetch: impl Fn(String, String) -> Fut,
+) -> (HashMap<AssetIdentity, TokenMetadata>, BTreeSet<String>)
+where
+    Fut: std::future::Future<Output = Result<TokenMetadata, String>>,
+{
+    let mut dynamic_tokens = HashMap::new();
+    let mut failed_networks = BTreeSet::new();
+    let fetch = &fetch;
+    let mut requests = stream::iter(requests)
+        .map(|(identity, address): (AssetIdentity, String)| async move {
+            let metadata = fetch(identity.network.clone(), address).await;
+            (identity, metadata)
+        })
+        .buffer_unordered(TOKEN_PRICE_CONCURRENCY);
+
+    while let Some((identity, result)) = requests.next().await {
+        match result {
+            Ok(metadata) => {
+                if metadata.price_usd.is_none() {
+                    failed_networks.insert(identity.network.clone());
+                }
+                dynamic_tokens.insert(identity, metadata);
+            }
+            Err(_) => {
+                failed_networks.insert(identity.network);
+            }
+        }
+    }
+    (dynamic_tokens, failed_networks)
 }
 
 fn update_token_metadata(asset: &mut Asset, metadata: &TokenMetadata) {

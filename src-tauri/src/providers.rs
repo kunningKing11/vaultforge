@@ -96,13 +96,62 @@ pub(crate) async fn fetch_portfolio_assets(
     enabled_networks: &[String],
     cached_bitcoin_account: Option<&BitcoinAccountSnapshot>,
 ) -> PortfolioAssetRefresh {
+    let network_limiter = Arc::new(Semaphore::new(NETWORK_CONCURRENCY));
+    let bitcoin = async {
+        if !enabled_networks.iter().any(|id| id == "bitcoin") {
+            return (None, None, None);
+        }
+        let Some(config) = network_by_id("bitcoin") else {
+            return (
+                None,
+                Some("Bitcoin".to_string()),
+                cached_bitcoin_account.cloned(),
+            );
+        };
+        let refreshed = match network_limiter.acquire().await {
+            Ok(_permit) => {
+                refresh_bitcoin_account_asset(client, addresses, cached_bitcoin_account).await
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        match refreshed {
+            Ok((asset, account)) => (Some(asset), None, Some(account)),
+            Err(_) => (
+                cached_asset(cached_assets, &config.id, None),
+                Some(config.name.clone()),
+                cached_bitcoin_account.cloned(),
+            ),
+        }
+    };
+    let other_chains = refresh_non_bitcoin_assets(
+        client,
+        addresses,
+        cached_assets,
+        enabled_networks,
+        &network_limiter,
+    );
+    let ((bitcoin_asset, bitcoin_warning, bitcoin_account), (mut assets, mut failed_networks)) =
+        futures_util::future::join(bitcoin, other_chains).await;
+    assets.extend(bitcoin_asset);
+    failed_networks.extend(bitcoin_warning);
+    PortfolioAssetRefresh {
+        assets,
+        failed_networks,
+        bitcoin_account,
+    }
+}
+
+async fn refresh_non_bitcoin_assets(
+    client: &Client,
+    addresses: &HashMap<String, String>,
+    cached_assets: &[Asset],
+    enabled_networks: &[String],
+    network_limiter: &Arc<Semaphore>,
+) -> (Vec<Asset>, Vec<String>) {
     let mut assets = vec![];
     let mut failed_networks = vec![];
-    let mut bitcoin_account = cached_bitcoin_account.cloned();
-
     let mut staged_refreshes: Vec<(String, String, NetworkAssetRefresh)> = vec![];
     let mut tasks: JoinSet<(String, String, NetworkAssetRefresh)> = JoinSet::new();
-    let network_limiter: Arc<Semaphore> = Arc::new(Semaphore::new(NETWORK_CONCURRENCY));
     let cached_assets_owned: Vec<Asset> = cached_assets.to_vec();
 
     if let Some(evm_address) = addresses.get("evm") {
@@ -117,7 +166,7 @@ pub(crate) async fn fetch_portfolio_assets(
             let task_cached_assets = cached_assets_owned.clone();
             let task_network_id = config.id.clone();
             let task_network_name = config.name.clone();
-            let task_limiter = Arc::clone(&network_limiter);
+            let task_limiter = Arc::clone(network_limiter);
             let permit = match task_limiter.acquire_owned().await {
                 Ok(permit) => permit,
                 Err(_) => {
@@ -151,7 +200,7 @@ pub(crate) async fn fetch_portfolio_assets(
         let task_cached_assets = cached_assets_owned.clone();
         let task_network_id = "solana".to_string();
         let task_network_name = "Solana".to_string();
-        let task_limiter = Arc::clone(&network_limiter);
+        let task_limiter = Arc::clone(network_limiter);
 
         match task_limiter.acquire_owned().await {
             Ok(permit) => {
@@ -181,7 +230,7 @@ pub(crate) async fn fetch_portfolio_assets(
         let task_cached_assets = cached_assets_owned.clone();
         let task_network_id = "tron".to_string();
         let task_network_name = "Tron".to_string();
-        let task_limiter = Arc::clone(&network_limiter);
+        let task_limiter = Arc::clone(network_limiter);
 
         match task_limiter.acquire_owned().await {
             Ok(permit) => {
@@ -211,7 +260,7 @@ pub(crate) async fn fetch_portfolio_assets(
         let task_cached_assets = cached_assets_owned.clone();
         let task_network_id = "xrpl".to_string();
         let task_network_name = "XRP Ledger".to_string();
-        let task_limiter = Arc::clone(&network_limiter);
+        let task_limiter = Arc::clone(network_limiter);
 
         match task_limiter.acquire_owned().await {
             Ok(permit) => {
@@ -248,34 +297,7 @@ pub(crate) async fn fetch_portfolio_assets(
         assets.extend(refreshed.assets);
     }
 
-    if enabled_networks.iter().any(|id| id == "bitcoin") {
-        if let Some(config) = network_by_id("bitcoin") {
-            let refreshed =
-                refresh_bitcoin_account_asset(client, addresses, bitcoin_account.as_ref()).await;
-            match refreshed {
-                Ok((asset, refreshed_account)) => {
-                    assets.push(asset);
-                    bitcoin_account = Some(refreshed_account);
-                }
-                Err(_) => {
-                    failed_networks.push(config.name.clone());
-                    if let Some(cached) = cached_asset(cached_assets, &config.id, None) {
-                        assets.push(cached);
-                    }
-                }
-            }
-        } else {
-            failed_networks.push("Bitcoin".to_string());
-        }
-    } else {
-        bitcoin_account = None;
-    }
-
-    PortfolioAssetRefresh {
-        assets,
-        failed_networks,
-        bitcoin_account,
-    }
+    (assets, failed_networks)
 }
 
 async fn refresh_bitcoin_account_asset(
