@@ -1,8 +1,7 @@
 import { Button } from "@coinbase/cds-web/buttons";
 import { ContentCard } from "@coinbase/cds-web/cards/ContentCard";
-import { TextInput } from "@coinbase/cds-web/controls/TextInput";
 import { Icon } from "@coinbase/cds-web/icons/Icon";
-import { Box, HStack, VStack } from "@coinbase/cds-web/layout";
+import { HStack, VStack } from "@coinbase/cds-web/layout";
 import { Text } from "@coinbase/cds-web/typography";
 import { useEffect, useRef, useState } from "react";
 
@@ -18,10 +17,10 @@ import type {
   UniswapOperation,
   UniswapQuote,
 } from "../types";
+import { AmountMaxField } from "./AmountMaxField";
 import { AnimatedNumber } from "./AnimatedNumber";
 import { CdsSelect } from "./CdsSelect";
 import { ExplorerLink } from "./ExplorerLink";
-import { MaxAmountButton } from "./MaxAmountButton";
 import { assetKey, sortAssetsForSelection, sortNetworksForSelection } from "./model";
 import { ShortcutButton } from "./shortcuts";
 import { slippageBasisPoints } from "./slippage";
@@ -407,26 +406,17 @@ export function UniswapView({
               options={options(outputs)}
               onChange={(value) => change(() => setOutput(value))}
             />
-            <HStack gap={2} alignItems="stretch">
-              <Box minWidth={0} style={{ flex: "1 1 0" }}>
-                <TextInput
-                  label="Amount to spend"
-                  inputMode="decimal"
-                  value={amount}
-                  disabled={locked}
-                  onChange={(event) => change(() => setAmount(event.target.value))}
-                  width="100%"
-                />
-              </Box>
-              <Box className="amount-max-control">
-                <MaxAmountButton disabled={locked || !from} onClick={() => void maximum()} />
-              </Box>
-            </HStack>
-            <SwapFiatValue
-              baseUnits={enteredBaseUnits}
+            <AmountMaxField
               asset={from}
+              baseUnits={enteredBaseUnits}
               currency={fiatCurrency}
+              disabled={locked}
+              label="Amount to spend"
+              maxDisabled={!from}
+              onChange={(value) => change(() => setAmount(value))}
+              onMax={() => void maximum()}
               rate={usdExchangeRate}
+              value={amount}
             />
             {from && !from.token_address && (
               <Text font="caption" color="fgMuted" textTransform="none">
