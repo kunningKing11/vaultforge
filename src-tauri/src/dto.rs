@@ -263,6 +263,26 @@ pub(crate) struct SolanaTokenSendReview {
     pub(crate) account_rent_lamports: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BitcoinUtxoOption {
+    pub(crate) count: u32,
+    pub(crate) fee_sats: String,
+    pub(crate) change_sats: String,
+    pub(crate) total_sats: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BitcoinSendPreview {
+    pub(crate) fee_rate_sat_vb: u64,
+    pub(crate) total_utxos: u32,
+    pub(crate) minimum_utxos: u32,
+    pub(crate) auto_utxos: u32,
+    pub(crate) balance_sats: String,
+    pub(crate) options: Vec<BitcoinUtxoOption>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SignedTransaction {

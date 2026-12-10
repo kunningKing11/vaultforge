@@ -114,6 +114,22 @@ export type SolanaTokenSendReview = {
   accountRentLamports: string;
 };
 
+export type BitcoinUtxoOption = {
+  count: number;
+  feeSats: string;
+  changeSats: string;
+  totalSats: string;
+};
+
+export type BitcoinSendPreview = {
+  feeRateSatVb: number;
+  totalUtxos: number;
+  minimumUtxos: number;
+  autoUtxos: number;
+  balanceSats: string;
+  options: BitcoinUtxoOption[];
+};
+
 export type SignedTransaction = {
   solanaTokenSend?: SolanaTokenSendReview | null;
   tokenAddress: string | null;
@@ -146,6 +162,8 @@ export type SendDraft = {
   amount: string;
   note: string;
   destinationTag: number | null;
+  utxoAuto: boolean;
+  utxoCount: number | null;
 };
 
 export type SessionCommand =

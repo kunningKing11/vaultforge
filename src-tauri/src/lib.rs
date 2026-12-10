@@ -86,6 +86,7 @@ pub fn run() {
             commands::wallet::lock_wallet,
             commands::wallet::clear_wallet,
             commands::tx::sign_transaction,
+            commands::tx::preview_bitcoin_send,
             commands::tx::send_transaction,
             commands::tx::cancel_signed_transaction,
             commands::tx::swap_tokens,

@@ -6,12 +6,15 @@ use crate::activity::{random_hex, short_address};
 use crate::assets::asset_matches;
 use crate::derivation::signing_key_from_mnemonic;
 use crate::derivation::xrpl_private_key_from_mnemonic;
-use crate::dto::{Activity, AssetIdentity, SignedTransaction, WalletSession};
+use crate::dto::{Activity, AssetIdentity, BitcoinSendPreview, SignedTransaction, WalletSession};
 use crate::operations::{
     Operation, OperationKind, OperationStep, TransactionAttempt, TransactionStatus,
     TransactionStep, create_send_operation, operation_step_network,
 };
-use crate::providers::bitcoin::{broadcast_bitcoin_transaction, sign_bitcoin_transfer};
+use crate::providers::bitcoin::{
+    broadcast_bitcoin_transaction, preview_bitcoin_send as preview_bitcoin_send_provider,
+    sign_bitcoin_transfer,
+};
 use crate::providers::evm::{
     broadcast_evm_tx, estimate_evm_call, evm_config_by_id, fetch_evm_native_balance,
     fetch_evm_nonce, fetch_evm_token_balance_for_contract,
@@ -402,6 +405,7 @@ pub(crate) async fn sign_transaction(
     amount: String,
     note: String,
     destination_tag: Option<u32>,
+    utxo_count: Option<u32>,
 ) -> Result<SignedTransaction, String> {
     validate_unlocked(&state)?;
 
@@ -446,6 +450,9 @@ pub(crate) async fn sign_transaction(
     if destination_tag.is_some() && network_id != "xrpl" {
         return Err("Destination tags are only supported for XRP Ledger payments".to_string());
     }
+    if utxo_count.is_some() && network_id != "bitcoin" {
+        return Err("UTXO count selection is only supported for Bitcoin transfers".to_string());
+    }
 
     match network_id {
         "bitcoin" if is_native => {
@@ -467,6 +474,7 @@ pub(crate) async fn sign_transaction(
                 &to,
                 amount_sats,
                 bitcoin_account,
+                utxo_count,
             )
             .await?;
 
@@ -910,6 +918,31 @@ pub(crate) fn cancel_signed_transaction(
     // signed attempt failed so recovery does not keep blocking new sends.
     mark_send_cancelled(&mut state, &network, &from, &nonce)?;
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn preview_bitcoin_send(
+    state: State<'_, Mutex<AppState>>,
+    clients: State<'_, ProviderClients>,
+    amount: String,
+) -> Result<BitcoinSendPreview, String> {
+    validate_unlocked(&state)?;
+    let bitcoin_account = {
+        let state = state.lock().map_err(|_| "State lock failed")?;
+        let wallet = state
+            .wallet
+            .as_ref()
+            .ok_or_else(|| "No wallet exists yet".to_string())?;
+        if wallet.addresses.get("bitcoin").is_none() {
+            return Err("Bitcoin is not enabled for this wallet".to_string());
+        }
+        state
+            .bitcoin_account
+            .clone()
+            .ok_or_else(|| "Bitcoin account discovery is unavailable".to_string())?
+    };
+    let amount_sats: u64 = amount.parse().map_err(|_| "Invalid amount".to_string())?;
+    preview_bitcoin_send_provider(clients.http(), amount_sats, &bitcoin_account).await
 }
 
 #[tauri::command]

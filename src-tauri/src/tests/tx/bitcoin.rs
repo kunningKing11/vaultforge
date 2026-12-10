@@ -1,4 +1,8 @@
-use super::{bitcoin_estimated_vbytes, bitcoin_select_coins, bitcoin_signed_transfer};
+use super::{
+    bitcoin_auto_utxo_count, bitcoin_estimated_vbytes, bitcoin_min_utxo_count,
+    bitcoin_select_coins, bitcoin_select_coins_with_count, bitcoin_signed_transfer,
+    bitcoin_spendable_utxos,
+};
 use crate::derivation::{
     BitcoinAccount, BitcoinKeyOrigin, secp256k1_private_key_from_mnemonic,
     signing_key_from_private_key,
@@ -7,6 +11,22 @@ use crate::providers::bitcoin::BitcoinUtxo;
 use crate::tests::{BITCOIN_TEST_MNEMONIC, bitcoin_test_owner, bitcoin_test_utxo};
 use bitcoin::{Address, Network, Transaction, consensus};
 use std::str::FromStr;
+
+#[test]
+fn auto_bitcoin_selection_uses_more_inputs_at_low_fee_rates() {
+    let utxos = vec![
+        bitcoin_test_utxo(1, 100_000, true, BitcoinKeyOrigin::external(0)),
+        bitcoin_test_utxo(2, 100_000, true, BitcoinKeyOrigin::external(0)),
+        bitcoin_test_utxo(3, 100_000, true, BitcoinKeyOrigin::external(0)),
+    ];
+    let spendable = bitcoin_spendable_utxos(&utxos, 5).unwrap();
+    assert_eq!(bitcoin_min_utxo_count(&spendable, 10_000, 5).unwrap(), 1);
+    assert_eq!(
+        bitcoin_auto_utxo_count(&spendable, 10_000, 5).unwrap(),
+        spendable.len()
+    );
+    assert_eq!(bitcoin_auto_utxo_count(&spendable, 10_000, 100).unwrap(), 1);
+}
 
 #[test]
 fn bitcoin_change_output_uses_change_branch() {
@@ -28,6 +48,7 @@ fn bitcoin_change_output_uses_change_branch() {
         &utxos,
         2,
         &change,
+        None,
     )
     .unwrap();
 
@@ -92,6 +113,21 @@ fn derives_standard_bip84_receive_and_change_addresses() {
 }
 
 #[test]
+fn rejects_bitcoin_input_count_outside_available_range() {
+    let utxos = vec![
+        bitcoin_test_utxo(1, 50_000, true, BitcoinKeyOrigin::external(0)),
+        bitcoin_test_utxo(2, 50_000, true, BitcoinKeyOrigin::external(0)),
+        bitcoin_test_utxo(3, 50_000, true, BitcoinKeyOrigin::external(0)),
+    ];
+    let error = bitcoin_select_coins_with_count(&utxos, 60_000, 2, 0).unwrap_err();
+    assert!(error.contains("at least one"));
+    let error = bitcoin_select_coins_with_count(&utxos, 60_000, 2, 1).unwrap_err();
+    assert!(error.contains("At least 2"));
+    let error = bitcoin_select_coins_with_count(&utxos, 60_000, 2, 4).unwrap_err();
+    assert!(error.contains("Only 3"));
+}
+
+#[test]
 fn rejects_bitcoin_utxo_with_forged_key_origin() {
     let from = bitcoin_test_owner(BitcoinKeyOrigin::external(0));
     let mut forged = bitcoin_test_utxo(1, 50_000, true, BitcoinKeyOrigin::external(0));
@@ -105,6 +141,7 @@ fn rejects_bitcoin_utxo_with_forged_key_origin() {
         &[forged],
         2,
         &from,
+        None,
     )
     .err()
     .unwrap();
@@ -126,6 +163,19 @@ fn selects_bitcoin_coins_with_change() {
 }
 
 #[test]
+fn selects_requested_bitcoin_input_count() {
+    let utxos = vec![
+        bitcoin_test_utxo(1, 50_000, true, BitcoinKeyOrigin::external(0)),
+        bitcoin_test_utxo(2, 50_000, true, BitcoinKeyOrigin::external(0)),
+        bitcoin_test_utxo(3, 50_000, true, BitcoinKeyOrigin::external(0)),
+    ];
+    let (selected, fee, change) = bitcoin_select_coins_with_count(&utxos, 60_000, 2, 2).unwrap();
+    assert_eq!(selected.len(), 2);
+    assert_eq!(fee, bitcoin_estimated_vbytes(2, 2) * 2);
+    assert_eq!(change, 100_000 - 60_000 - fee);
+}
+
+#[test]
 fn signs_bitcoin_inputs_from_different_bip84_paths() {
     let from = bitcoin_test_owner(BitcoinKeyOrigin::external(0));
     let second_owner = bitcoin_test_owner(BitcoinKeyOrigin::change(1));
@@ -142,6 +192,7 @@ fn signs_bitcoin_inputs_from_different_bip84_paths() {
         &utxos,
         2,
         &from,
+        None,
     )
     .unwrap();
 
@@ -180,6 +231,7 @@ fn signs_bitcoin_p2wpkh_transfer() {
         &utxos,
         2,
         &from,
+        None,
     )
     .unwrap();
 
@@ -213,6 +265,7 @@ fn signs_bitcoin_p2wpkh_transfer_with_passphrase() {
             std::slice::from_ref(&utxo),
             2,
             &owner,
+            None,
         )
         .is_ok()
     );
@@ -226,6 +279,7 @@ fn signs_bitcoin_p2wpkh_transfer_with_passphrase() {
             &[utxo],
             2,
             &owner,
+            None,
         )
         .is_err()
     );

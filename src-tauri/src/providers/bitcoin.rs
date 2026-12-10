@@ -1,11 +1,15 @@
 use crate::derivation::{
     BITCOIN_BIP84_GAP_LIMIT, BitcoinAccount, BitcoinBranch, BitcoinDerivedAddress, BitcoinKeyOrigin,
 };
+use crate::dto::{BitcoinSendPreview, BitcoinUtxoOption};
 use crate::providers::http::{
     http_get_json, http_get_json_with_client, http_post_text, optional_tx_hash, optional_tx_height,
 };
 use crate::registry::{NetworkConfig, network_by_id};
-use crate::tx::bitcoin::{BitcoinSignedTransfer, bitcoin_signed_transfer};
+use crate::tx::bitcoin::{
+    BitcoinSignedTransfer, bitcoin_auto_utxo_count, bitcoin_min_utxo_count,
+    bitcoin_selection_terms, bitcoin_signed_transfer, bitcoin_spendable_utxos,
+};
 use crate::tx::tx_status::{Execution, Finality, TxStatus, legacy_tx_status};
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -497,6 +501,7 @@ pub(crate) async fn sign_bitcoin_transfer(
     to: &str,
     amount_sats: u64,
     account: &BitcoinAccountSnapshot,
+    utxo_count: Option<u32>,
 ) -> Result<BitcoinSignedTransfer, String> {
     if account.account().primary_address()?.address != from {
         return Err("Bitcoin account does not match the wallet receive address".to_string());
@@ -519,7 +524,73 @@ pub(crate) async fn sign_bitcoin_transfer(
         &utxos,
         fee_rate,
         &change_destination,
+        utxo_count,
     )
+}
+
+/// Reads fresh UTXOs and fee rate and estimates every selectable input count.
+pub(crate) async fn preview_bitcoin_send(
+    client: &reqwest::Client,
+    amount_sats: u64,
+    account: &BitcoinAccountSnapshot,
+) -> Result<BitcoinSendPreview, String> {
+    let account = scan_bitcoin_account(client, account.account()).await?;
+    let utxos = fetch_bitcoin_account_utxos(client, &account).await?;
+    let fee_rate = fetch_bitcoin_fee_rate(client).await?;
+    let spendable = bitcoin_spendable_utxos(&utxos, fee_rate)?;
+    let balance_sats = spendable.iter().try_fold(0u64, |total, utxo| {
+        total
+            .checked_add(utxo.value)
+            .ok_or_else(|| "Bitcoin wallet balance overflowed".to_string())
+    })?;
+    let total_utxos = u32::try_from(spendable.len())
+        .map_err(|_| "Bitcoin UTXO count is too large".to_string())?;
+
+    if amount_sats == 0 || spendable.is_empty() {
+        return Ok(BitcoinSendPreview {
+            fee_rate_sat_vb: fee_rate,
+            total_utxos,
+            minimum_utxos: 0,
+            auto_utxos: 0,
+            balance_sats: balance_sats.to_string(),
+            options: vec![],
+        });
+    }
+
+    let minimum = bitcoin_min_utxo_count(&spendable, amount_sats, fee_rate)?;
+    let auto = bitcoin_auto_utxo_count(&spendable, amount_sats, fee_rate)?;
+    let mut options = Vec::with_capacity(spendable.len().saturating_sub(minimum) + 1);
+    let mut cumulative = 0u64;
+    for (index, utxo) in spendable.iter().enumerate() {
+        cumulative = cumulative
+            .checked_add(utxo.value)
+            .ok_or_else(|| "Bitcoin selected value overflowed".to_string())?;
+        let count = index + 1;
+        if count < minimum {
+            continue;
+        }
+        let (fee_sats, change_sats) =
+            bitcoin_selection_terms(count, cumulative, amount_sats, fee_rate)
+                .ok_or_else(|| "Bitcoin UTXO selection estimate is unavailable".to_string())?;
+        options.push(BitcoinUtxoOption {
+            count: u32::try_from(count)
+                .map_err(|_| "Bitcoin UTXO count is too large".to_string())?,
+            fee_sats: fee_sats.to_string(),
+            change_sats: change_sats.to_string(),
+            total_sats: cumulative.to_string(),
+        });
+    }
+
+    Ok(BitcoinSendPreview {
+        fee_rate_sat_vb: fee_rate,
+        total_utxos,
+        minimum_utxos: u32::try_from(minimum)
+            .map_err(|_| "Bitcoin UTXO count is too large".to_string())?,
+        auto_utxos: u32::try_from(auto)
+            .map_err(|_| "Bitcoin UTXO count is too large".to_string())?,
+        balance_sats: balance_sats.to_string(),
+        options,
+    })
 }
 
 #[cfg(test)]

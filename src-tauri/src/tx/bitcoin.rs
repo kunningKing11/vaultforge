@@ -18,6 +18,13 @@ const BITCOIN_P2WPKH_INPUT_MAX_WITNESS_BYTES: u64 = 109;
 /// Serialized P2TR/P2WSH output: 8-byte value, 1-byte script length, and a
 /// 34-byte scriptPubKey.
 const BITCOIN_MAX_ADDRESS_OUTPUT_BYTES: u64 = 43;
+/// Automatic selection consolidates every spendable UTXO at or below this rate.
+const BITCOIN_AUTO_UTXO_LOW_FEE_RATE: u64 = 5;
+/// Automatic selection uses the minimum number of UTXOs at or above this rate.
+const BITCOIN_AUTO_UTXO_HIGH_FEE_RATE: u64 = 50;
+/// Extra inputs are only consolidated while their marginal fee is at most 1/50
+/// (2%) of their value.
+const BITCOIN_AUTO_UTXO_FEE_SHARE_DENOMINATOR: u64 = 50;
 
 #[derive(Clone)]
 pub(crate) struct BitcoinTxInput {
@@ -73,57 +80,166 @@ fn bitcoin_varint_len(value: usize) -> u64 {
     }
 }
 
+/// Returns UTXOs large enough to pay their own marginal input fee.
+pub(crate) fn bitcoin_spendable_utxos(
+    utxos: &[BitcoinUtxo],
+    fee_rate_sat_vb: u64,
+) -> Result<Vec<BitcoinUtxo>, String> {
+    let marginal_input_fee = bitcoin_estimated_vbytes(1, 1)
+        .saturating_sub(bitcoin_estimated_vbytes(0, 1))
+        .checked_mul(fee_rate_sat_vb)
+        .ok_or_else(|| "Bitcoin input fee overflowed".to_string())?;
+    let mut spendable: Vec<BitcoinUtxo> = utxos
+        .iter()
+        .filter(|utxo| utxo.value > marginal_input_fee)
+        .cloned()
+        .collect();
+    spendable.sort_by_key(|utxo| !utxo.confirmed);
+    Ok(spendable)
+}
+
+/// Returns the fee and change for a prefix of `input_count` UTXOs, if the
+/// prefix can cover the amount plus fee. Change below the dust limit is added
+/// to the fee instead.
+pub(crate) fn bitcoin_selection_terms(
+    input_count: usize,
+    total_sats: u64,
+    amount: u64,
+    fee_rate_sat_vb: u64,
+) -> Option<(u64, u64)> {
+    let fee_no_change = bitcoin_estimated_vbytes(input_count, 1).checked_mul(fee_rate_sat_vb)?;
+    let required_no_change = amount.checked_add(fee_no_change)?;
+    if total_sats < required_no_change {
+        return None;
+    }
+
+    let fee_with_change = bitcoin_estimated_vbytes(input_count, 2).checked_mul(fee_rate_sat_vb)?;
+    if amount
+        .checked_add(fee_with_change)
+        .and_then(|required| required.checked_add(BITCOIN_P2WPKH_DUST_SATS))
+        .is_some_and(|required| total_sats >= required)
+    {
+        return Some((fee_with_change, total_sats - amount - fee_with_change));
+    }
+
+    Some((total_sats - amount, 0))
+}
+
+/// Returns the smallest prefix of spendable UTXOs that can cover the amount.
+pub(crate) fn bitcoin_min_utxo_count(
+    spendable: &[BitcoinUtxo],
+    amount: u64,
+    fee_rate_sat_vb: u64,
+) -> Result<usize, String> {
+    let mut total = 0u64;
+    for (index, utxo) in spendable.iter().enumerate() {
+        total = total
+            .checked_add(utxo.value)
+            .ok_or_else(|| "Bitcoin selected value overflowed".to_string())?;
+        if bitcoin_selection_terms(index + 1, total, amount, fee_rate_sat_vb).is_some() {
+            return Ok(index + 1);
+        }
+    }
+    Err("Insufficient BTC balance for amount plus fee".to_string())
+}
+
+/// Picks an input count between the required minimum and every spendable UTXO:
+/// low fee rates consolidate more inputs, high fee rates keep the minimum, and
+/// extra inputs are skipped when their marginal fee exceeds 2% of their value.
+pub(crate) fn bitcoin_auto_utxo_count(
+    spendable: &[BitcoinUtxo],
+    amount: u64,
+    fee_rate_sat_vb: u64,
+) -> Result<usize, String> {
+    let minimum = bitcoin_min_utxo_count(spendable, amount, fee_rate_sat_vb)?;
+    let total = spendable.len();
+    if total <= minimum {
+        return Ok(minimum);
+    }
+
+    let target = if fee_rate_sat_vb >= BITCOIN_AUTO_UTXO_HIGH_FEE_RATE {
+        minimum
+    } else if fee_rate_sat_vb <= BITCOIN_AUTO_UTXO_LOW_FEE_RATE {
+        total
+    } else {
+        let span = u128::from((total - minimum) as u64);
+        let weight = u128::from(BITCOIN_AUTO_UTXO_HIGH_FEE_RATE - fee_rate_sat_vb);
+        let band = u128::from(BITCOIN_AUTO_UTXO_HIGH_FEE_RATE - BITCOIN_AUTO_UTXO_LOW_FEE_RATE);
+        let offset = (weight * span + band / 2) / band;
+        minimum + usize::try_from(offset).unwrap_or(0)
+    };
+
+    let mut count = minimum;
+    while count < target {
+        let marginal_fee = bitcoin_estimated_vbytes(count + 1, 2)
+            .saturating_sub(bitcoin_estimated_vbytes(count, 2))
+            .checked_mul(fee_rate_sat_vb)
+            .ok_or_else(|| "Bitcoin input fee overflowed".to_string())?;
+        if spendable[count].value
+            < marginal_fee.saturating_mul(BITCOIN_AUTO_UTXO_FEE_SHARE_DENOMINATOR)
+        {
+            break;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// Selects confirmed UTXOs first and includes change only above the dust limit.
+#[cfg(test)]
 pub(crate) fn bitcoin_select_coins(
     utxos: &[BitcoinUtxo],
     amount: u64,
     fee_rate_sat_vb: u64,
 ) -> Result<(Vec<BitcoinUtxo>, u64, u64), String> {
-    let mut selected = vec![];
+    let spendable = bitcoin_spendable_utxos(utxos, fee_rate_sat_vb)?;
     let mut total = 0u64;
-    let marginal_input_fee = bitcoin_estimated_vbytes(1, 1)
-        .saturating_sub(bitcoin_estimated_vbytes(0, 1))
-        .checked_mul(fee_rate_sat_vb)
-        .ok_or_else(|| "Bitcoin input fee overflowed".to_string())?;
-    for utxo in utxos
-        .iter()
-        .filter(|utxo| utxo.value > marginal_input_fee)
-        .filter(|u| u.confirmed)
-        .chain(
-            utxos
-                .iter()
-                .filter(|utxo| utxo.value > marginal_input_fee)
-                .filter(|u| !u.confirmed),
-        )
-    {
-        selected.push(utxo.clone());
+    for (index, utxo) in spendable.iter().enumerate() {
         total = total
             .checked_add(utxo.value)
             .ok_or_else(|| "Bitcoin selected value overflowed".to_string())?;
-
-        let fee_no_change = bitcoin_estimated_vbytes(selected.len(), 1)
-            .checked_mul(fee_rate_sat_vb)
-            .ok_or_else(|| "Bitcoin transaction fee overflowed".to_string())?;
-        let required_no_change = amount
-            .checked_add(fee_no_change)
-            .ok_or_else(|| "Bitcoin amount plus fee overflowed".to_string())?;
-        if total < required_no_change {
-            continue;
+        if let Some((fee, change)) =
+            bitcoin_selection_terms(index + 1, total, amount, fee_rate_sat_vb)
+        {
+            return Ok((spendable[..=index].to_vec(), fee, change));
         }
-
-        let fee_with_change = bitcoin_estimated_vbytes(selected.len(), 2)
-            .checked_mul(fee_rate_sat_vb)
-            .ok_or_else(|| "Bitcoin transaction fee overflowed".to_string())?;
-        let required_with_change = amount
-            .checked_add(fee_with_change)
-            .and_then(|required| required.checked_add(BITCOIN_P2WPKH_DUST_SATS));
-        if required_with_change.is_some_and(|required| total >= required) {
-            return Ok((selected, fee_with_change, total - amount - fee_with_change));
-        }
-
-        return Ok((selected, total - amount, 0));
     }
     Err("Insufficient BTC balance for amount plus fee".to_string())
+}
+
+/// Selects exactly `count` spendable UTXOs in provider order.
+pub(crate) fn bitcoin_select_coins_with_count(
+    utxos: &[BitcoinUtxo],
+    amount: u64,
+    fee_rate_sat_vb: u64,
+    count: usize,
+) -> Result<(Vec<BitcoinUtxo>, u64, u64), String> {
+    if count == 0 {
+        return Err("Select at least one UTXO".to_string());
+    }
+    let spendable = bitcoin_spendable_utxos(utxos, fee_rate_sat_vb)?;
+    if count > spendable.len() {
+        return Err(format!(
+            "Only {} spendable UTXOs are available",
+            spendable.len()
+        ));
+    }
+    let minimum = bitcoin_min_utxo_count(&spendable, amount, fee_rate_sat_vb)?;
+    if count < minimum {
+        return Err(format!(
+            "At least {minimum} UTXOs are required for this amount"
+        ));
+    }
+
+    let selected = spendable[..count].to_vec();
+    let total = selected.iter().try_fold(0u64, |total, utxo| {
+        total
+            .checked_add(utxo.value)
+            .ok_or_else(|| "Bitcoin selected value overflowed".to_string())
+    })?;
+    let (fee, change) = bitcoin_selection_terms(count, total, amount, fee_rate_sat_vb)
+        .ok_or_else(|| "Insufficient BTC balance for amount plus fee".to_string())?;
+    Ok((selected, fee, change))
 }
 
 pub(crate) fn bitcoin_signed_transfer(
@@ -135,6 +251,7 @@ pub(crate) fn bitcoin_signed_transfer(
     utxos: &[BitcoinUtxo],
     fee_rate_sat_vb: u64,
     change_address: &BitcoinDerivedAddress,
+    utxo_count: Option<u32>,
 ) -> Result<BitcoinSignedTransfer, String> {
     if amount_sats == 0 {
         return Err("Amount must be greater than zero".to_string());
@@ -153,8 +270,13 @@ pub(crate) fn bitcoin_signed_transfer(
         }
     }
 
-    let (selected, fee_sats, change_sats) =
-        bitcoin_select_coins(utxos, amount_sats, fee_rate_sat_vb)?;
+    let (selected, fee_sats, change_sats) = if let Some(count) = utxo_count {
+        bitcoin_select_coins_with_count(utxos, amount_sats, fee_rate_sat_vb, count as usize)?
+    } else {
+        let spendable = bitcoin_spendable_utxos(utxos, fee_rate_sat_vb)?;
+        let count = bitcoin_auto_utxo_count(&spendable, amount_sats, fee_rate_sat_vb)?;
+        bitcoin_select_coins_with_count(utxos, amount_sats, fee_rate_sat_vb, count)?
+    };
     let wallet_total = utxos.iter().try_fold(0u64, |total, utxo| {
         total
             .checked_add(utxo.value)

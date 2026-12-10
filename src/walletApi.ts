@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type {
   AssetIdentity,
+  BitcoinSendPreview,
   CctpAttestationProgress,
   CctpPreparedStep,
   CctpState,
@@ -66,7 +67,10 @@ export const walletApi = {
     amount: string;
     note: string;
     destinationTag: number | null;
+    utxoCount: number | null;
   }) => invoke<SignedTransaction>("sign_transaction", args),
+  previewBitcoinSend: (args: { amount: string }) =>
+    invoke<BitcoinSendPreview>("preview_bitcoin_send", args),
   cancelSignedTransaction: (args: { network: NetworkId; from: string; nonce: string }) =>
     invoke<null>("cancel_signed_transaction", args),
   sendTransaction: (args: { signed: SignedTransaction }) =>

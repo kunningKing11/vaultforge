@@ -175,6 +175,8 @@ export function emptySendDraft(): SendDraft {
     amount: "",
     note: "",
     destinationTag: null,
+    utxoAuto: true,
+    utxoCount: null,
   };
 }
 
@@ -210,6 +212,8 @@ export function sendDraftForNetwork(
     to: draft.network === network ? draft.to : "",
     amount: "",
     destinationTag: null,
+    utxoAuto: true,
+    utxoCount: null,
   };
 }
 

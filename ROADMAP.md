@@ -15,6 +15,7 @@ The below items are the priorities for this project and an item will probably ge
     - [x] UTXO discovery
     - [x] fee-rate fetch
     - [x] coin selection
+    - [x] selectable UTXO count with fee-aware Auto mode
     - [x] signing
     - [x] broadcast
     - [x] status polling

@@ -33,6 +33,8 @@ test("creates a fresh default send draft", () => {
     amount: "",
     note: "",
     destinationTag: null,
+    utxoAuto: true,
+    utxoCount: null,
   });
 });
 
