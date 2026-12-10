@@ -404,52 +404,70 @@ fn portfolio_discovers_both_programs_and_verifies_live_mints() {
         .unwrap();
     assert_eq!(accounts.len(), 2);
     assert_eq!((accounts[1].amount, accounts[1].decimals), (123, 9));
-    let requests = server.join().unwrap();
-    assert_eq!(requests[0]["params"][1]["programId"], CLASSIC);
-    assert_eq!(requests[1]["params"][1]["programId"], TOKEN_2022);
+    let requests = server();
+    for program in [CLASSIC, TOKEN_2022] {
+        assert!(
+            requests[..2]
+                .iter()
+                .any(|request| request["params"][1]["programId"] == program)
+        );
+    }
     assert_eq!(requests[2]["method"], "getMultipleAccounts");
     assert_eq!(requests[3]["method"], "getEpochInfo");
 }
 
 fn portfolio_rpc(
     responses: Vec<serde_json::Value>,
-) -> (String, std::thread::JoinHandle<Vec<serde_json::Value>>) {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let thread = std::thread::spawn(move || {
-        let mut requests = Vec::new();
-        for response in responses {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut bytes = Vec::new();
-            let body = loop {
-                let mut buffer = [0; 4096];
-                let n = stream.read(&mut buffer).unwrap();
-                assert!(n > 0);
-                bytes.extend_from_slice(&buffer[..n]);
-                if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let headers = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
-                    let len: usize = headers
-                        .lines()
-                        .find_map(|l| l.strip_prefix("content-length: "))
-                        .unwrap()
-                        .parse()
-                        .unwrap();
-                    if bytes.len() >= end + 4 + len {
-                        break bytes[end + 4..end + 4 + len].to_vec();
-                    }
-                }
-            };
-            requests.push(serde_json::from_slice(&body).unwrap());
-            let body = response.to_string();
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
-        }
-        requests
+) -> (String, impl FnOnce() -> Vec<serde_json::Value>) {
+    use crate::providers::cctp::tests::MockRpc;
+    use crate::solana_tokens::{CLASSIC, TOKEN_2022};
+    let has_native = responses[0]["result"]["value"].is_number();
+    let replies = std::sync::Mutex::new(responses.into_iter().map(Some).collect::<Vec<_>>());
+    let server = MockRpc::new(move |request| {
+        let start = usize::from(has_native);
+        let mut replies = replies.lock().unwrap();
+        let index = match request["method"].as_str().unwrap() {
+            "getBalance" => 0,
+            "getTokenAccountsByOwner" if request["params"][1]["programId"] == CLASSIC => start,
+            "getTokenAccountsByOwner" if request["params"][1]["programId"] == TOKEN_2022 => {
+                start + 1
+            }
+            _ => (start + 2..replies.len())
+                .find(|index| replies[*index].is_some())
+                .unwrap(),
+        };
+        replies[index].take().unwrap()
     });
-    (url, thread)
+    let url = server.url.clone();
+    (url, move || server.requests.lock().unwrap().clone())
+}
+
+#[test]
+fn portfolio_owner_reads_overlap() {
+    use serde_json::json;
+    use std::{cell::Cell, time::Duration};
+
+    let started = &Cell::new(0);
+    let ready = &tokio::sync::Notify::new();
+    let accounts = super::super::http::tests::runtime().block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            super::fetch_solana_portfolio_accounts_with(
+                "unused-for-empty-holdings",
+                |method, _| async move {
+                    assert_eq!(method, "getTokenAccountsByOwner");
+                    if started.replace(started.get() + 1) == 0 {
+                        ready.notified().await;
+                    } else {
+                        ready.notify_one();
+                    }
+                    Ok(json!({"result":{"value":[]}}))
+                },
+            ),
+        )
+        .await
+    });
+    assert!(accounts.unwrap().unwrap().is_empty());
 }
 
 #[test]
@@ -480,7 +498,7 @@ fn portfolio_rejects_incomplete_discovery_and_mint_program_mismatch() {
                 ))
                 .is_err()
         );
-        server.join().unwrap();
+        server();
     }
 }
 
@@ -515,7 +533,7 @@ fn portfolio_rejects_missing_nonzero_mints_and_malformed_zero_mints() {
                 "Missing Solana account program"
             }
         );
-        server.join().unwrap();
+        server();
     }
 }
 
@@ -539,10 +557,14 @@ fn portfolio_retains_cached_tokens_when_either_program_fails() {
     let runtime = super::super::http::tests::runtime();
     for first_fails in [false, true] {
         let mut replies = vec![json!({"result":{"value":50}})];
-        if !first_fails {
-            replies.push(json!({"result":{"value":[]}}));
+        let mut programs = [
+            json!({"result":{"value":[]}}),
+            json!({"error":{"code":-32602,"message":"program unavailable"}}),
+        ];
+        if first_fails {
+            programs.swap(0, 1);
         }
-        replies.push(json!({"error":{"code":-32602,"message":"program unavailable"}}));
+        replies.extend(programs);
         let (url, server) = portfolio_rpc(replies);
         let refresh = runtime.block_on(super::fetch_solana_assets_at(
             &reqwest::Client::new(),
@@ -554,7 +576,7 @@ fn portfolio_retains_cached_tokens_when_either_program_fails() {
         assert_eq!(refresh.assets.len(), 2); // native + cache; no fabricated registry zeros
         assert_eq!(refresh.assets[1].balance, "123");
         assert_eq!(refresh.assets[1].token_address, cached[0].token_address);
-        server.join().unwrap();
+        server();
     }
 }
 
@@ -583,7 +605,7 @@ fn portfolio_skips_closed_mints_with_zero_balance_and_keeps_live_holdings() {
     assert_eq!(accounts.len(), 1);
     assert_eq!(accounts[0].mint, live_mint);
     assert_eq!((accounts[0].amount, accounts[0].decimals), (50, 6));
-    server.join().unwrap();
+    server();
 }
 
 #[test]

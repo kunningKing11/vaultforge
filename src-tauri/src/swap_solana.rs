@@ -1127,20 +1127,20 @@ pub(crate) async fn sync(
 ) -> Result<WalletSession, String> {
     let (_guard, generation, original) = crate::uniswap::begin_action(state, id)?;
     let operation = reconcile(state, client, generation, &original).await?;
-    let native = rpc(
-        client,
-        "getBalance",
-        json!([operation.sender,{"commitment":"confirmed"}]),
+    let (native, tokens) = futures_util::future::join(
+        rpc(
+            client,
+            "getBalance",
+            json!([operation.sender,{"commitment":"confirmed"}]),
+        ),
+        crate::providers::solana::fetch_solana_portfolio_accounts_with(
+            &operation.sender,
+            |method, params| async move { Ok(json!({"result":rpc(client,method,params).await?})) },
+        ),
     )
-    .await
-    .ok()
-    .and_then(|v| v["value"].as_u64());
-    let tokens = crate::providers::solana::fetch_solana_portfolio_accounts_with(
-        &operation.sender,
-        |method, params| async move { Ok(json!({"result":rpc(client,method,params).await?})) },
-    )
-    .await
-    .ok();
+    .await;
+    let native = native.ok().and_then(|value| value["value"].as_u64());
+    let tokens = tokens.ok();
     let mut lock = state.lock().map_err(|_| "State lock failed")?;
     check_snapshot(&lock, generation, &operation)?;
     if let Some(wallet) = lock.wallet.as_mut() {

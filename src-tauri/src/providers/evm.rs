@@ -1,3 +1,5 @@
+use futures_util::{StreamExt, stream};
+
 use crate::assets::cached_asset;
 use crate::dto::{Asset, TokenTransferTax};
 use crate::providers::NetworkAssetRefresh;
@@ -31,15 +33,18 @@ pub(crate) async fn fetch_evm_native_balance(
     config: &EvmNetworkConfig,
     address: &str,
 ) -> Result<u128, String> {
-    let body = serde_json::json!({
+    let body = native_balance_request(address, 1);
+    let json = rpc_post_network(client, &config.id, config.rpc_url()?, &body).await?;
+    parse_evm_balance(&json, "EVM balance")
+}
+
+fn native_balance_request(address: &str, id: usize) -> serde_json::Value {
+    serde_json::json!({
         "jsonrpc": "2.0",
         "method": "eth_getBalance",
         "params": [address, "latest"],
-        "id": 1,
-    });
-
-    let json = rpc_post_network(client, &config.id, config.rpc_url()?, &body).await?;
-    parse_evm_balance(&json, "EVM balance")
+        "id": id,
+    })
 }
 
 pub(crate) async fn fetch_evm_token_balance(
@@ -61,22 +66,29 @@ pub(crate) async fn fetch_evm_token_balance_for_contract(
     token_address: &str,
     address: &str,
 ) -> Result<u128, String> {
+    let body = token_balance_request(token_address, address, 1)?;
+    let json = rpc_post_network(client, &config.id, config.rpc_url()?, &body).await?;
+    parse_evm_balance(&json, "EVM token balance")
+}
+
+fn token_balance_request(
+    token_address: &str,
+    address: &str,
+    id: usize,
+) -> Result<serde_json::Value, String> {
     crate::address::evm::validate_address(token_address)?;
     let mut data = vec![0x70, 0xa0, 0x82, 0x31];
     data.extend_from_slice(&evm_address_word(address)?);
 
-    let body = serde_json::json!({
+    Ok(serde_json::json!({
         "jsonrpc": "2.0",
         "method": "eth_call",
         "params": [{
             "to": token_address,
             "data": format!("0x{}", hex::encode(&data))
         }, "latest"],
-        "id": 1,
-    });
-
-    let json = rpc_post_network(client, &config.id, config.rpc_url()?, &body).await?;
-    parse_evm_balance(&json, "EVM token balance")
+        "id": id,
+    }))
 }
 
 const EVM_TRANSFER_TAX_PROBE_RECIPIENT: &str = "0x1111111111111111111111111111111111111111";
@@ -352,6 +364,67 @@ fn parse_evm_balance(json: &serde_json::Value, context: &str) -> Result<u128, St
         .map_err(|_| format!("Invalid {context} hex quantity"))
 }
 
+const BALANCE_BATCH_SIZE: usize = 16;
+const PORTFOLIO_RPC_CONCURRENCY: usize = 2;
+
+async fn portfolio_balance_batch(
+    client: &reqwest::Client,
+    config: &EvmNetworkConfig,
+    requests: Vec<serde_json::Value>,
+) -> Result<std::collections::HashMap<usize, BalanceReply>, String> {
+    let mut replies = std::collections::HashMap::new();
+    for chunk in requests.chunks(BALANCE_BATCH_SIZE) {
+        let response = crate::providers::http::rpc_post_network_batch(
+            client,
+            &config.id,
+            config.rpc_url()?,
+            &serde_json::json!(chunk),
+        )
+        .await?;
+        let Some(items) = response.as_array() else {
+            return Ok(replies);
+        };
+        for item in items {
+            let Some(id) = item["id"].as_u64().and_then(|id| usize::try_from(id).ok()) else {
+                continue;
+            };
+            if !chunk.iter().any(|request| request["id"] == id) {
+                continue;
+            }
+            let reply = if item.get("error").is_some_and(serde_json::Value::is_object) {
+                BalanceReply::Failed
+            } else {
+                match parse_evm_balance(item, "Portfolio balance") {
+                    Ok(balance) => BalanceReply::Balance(balance),
+                    Err(_) => BalanceReply::Retry,
+                }
+            };
+            replies
+                .entry(id)
+                .and_modify(|reply| *reply = BalanceReply::Retry)
+                .or_insert(reply);
+        }
+    }
+    Ok(replies)
+}
+
+#[derive(Clone, Copy)]
+enum BalanceReply {
+    Balance(u128),
+    Failed,
+    Retry,
+}
+
+fn portfolio_balance(
+    batch: &Result<std::collections::HashMap<usize, BalanceReply>, String>,
+    id: usize,
+) -> BalanceReply {
+    match batch {
+        Ok(replies) => replies.get(&id).copied().unwrap_or(BalanceReply::Retry),
+        Err(_) => BalanceReply::Failed,
+    }
+}
+
 /// Fetches native and token balances, reusing cached values on RPC failure.
 pub(crate) async fn fetch_evm_assets(
     client: &reqwest::Client,
@@ -362,7 +435,18 @@ pub(crate) async fn fetch_evm_assets(
     let mut balance_failed = false;
     let mut assets = vec![];
 
-    match fetch_evm_native_balance(client, config, address).await {
+    let tokens = evm_tokens_for_network(&config.id);
+    let mut requests = vec![native_balance_request(address, 0)];
+    requests.extend(tokens.iter().enumerate().filter_map(|(index, token)| {
+        token_balance_request(token.token_address.as_deref()?, address, index + 1).ok()
+    }));
+    let batch = portfolio_balance_batch(client, config, requests).await;
+    let native = match portfolio_balance(&batch, 0) {
+        BalanceReply::Balance(balance) => Ok(balance),
+        BalanceReply::Retry => fetch_evm_native_balance(client, config, address).await,
+        BalanceReply::Failed => Err("Native balance unavailable".into()),
+    };
+    match native {
         Ok(wei) => assets.push(Asset {
             solana_token: None,
             transfer_tax: None,
@@ -384,23 +468,39 @@ pub(crate) async fn fetch_evm_assets(
         }
     }
 
-    for token in evm_tokens_for_network(&config.id) {
-        match fetch_evm_token_balance(client, config, token, address).await {
-            Ok(balance) => {
-                let transfer_tax = match token.token_address.as_deref() {
-                    Some(contract) => {
+    let mut jobs = stream::iter(0..tokens.len())
+        .map(|index| {
+            let token = &tokens[index];
+            let reply = portfolio_balance(&batch, index + 1);
+            async move {
+                let balance = match reply {
+                    BalanceReply::Balance(balance) => Ok(balance),
+                    BalanceReply::Retry => {
+                        fetch_evm_token_balance(client, config, token, address).await
+                    }
+                    BalanceReply::Failed => Err("Token balance unavailable".into()),
+                };
+                let transfer_tax = match (balance.as_ref(), token.token_address.as_deref()) {
+                    (Ok(balance), Some(contract)) => {
                         fetch_evm_token_transfer_tax(
                             client,
                             config,
                             contract,
                             address,
-                            balance,
+                            *balance,
                             token.decimals,
                         )
                         .await
                     }
-                    None => None,
+                    _ => None,
                 };
+                (token, balance, transfer_tax)
+            }
+        })
+        .buffered(PORTFOLIO_RPC_CONCURRENCY);
+    while let Some((token, balance, transfer_tax)) = jobs.next().await {
+        match balance {
+            Ok(balance) => {
                 assets.push(Asset {
                     solana_token: None,
                     transfer_tax,

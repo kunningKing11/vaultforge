@@ -1,3 +1,5 @@
+use futures_util::{StreamExt, future::join, stream};
+
 use crate::assets::{cached_asset, cached_asset_by_token_address};
 use crate::dto::Asset;
 use crate::providers::NetworkAssetRefresh;
@@ -96,8 +98,17 @@ where
     use crate::solana_tokens::{CLASSIC, TOKEN_2022, inspect_holding, inspect_mint};
     let mut holdings = Vec::new();
     let mut addresses = std::collections::BTreeSet::new();
-    for program in [CLASSIC, TOKEN_2022] {
-        let response = call("getTokenAccountsByOwner",serde_json::json!([address,{"programId":program},{"encoding":"base64","commitment":"confirmed"}])).await?;
+    let mut read_program = |program| {
+        call(
+            "getTokenAccountsByOwner",
+            serde_json::json!([
+                address, {"programId":program}, {"encoding":"base64","commitment":"confirmed"}
+            ]),
+        )
+    };
+    let (classic, token_2022) = join(read_program(CLASSIC), read_program(TOKEN_2022)).await;
+    for (program, response) in [(CLASSIC, classic), (TOKEN_2022, token_2022)] {
+        let response = response?;
         let values = json_rpc_result(&response, "Solana portfolio token accounts")?["value"]
             .as_array()
             .ok_or("Solana portfolio account list missing")?;
@@ -121,12 +132,18 @@ where
         .into_iter()
         .collect();
     let mut descriptors = BTreeMap::new();
-    for chunk in mints.chunks(100) {
-        let response = call(
-            "getMultipleAccounts",
-            serde_json::json!([chunk,{"encoding":"base64","commitment":"confirmed"}]),
-        )
-        .await?;
+    let mut mint_reads = stream::iter((0..mints.len()).step_by(100))
+        .map(|start| {
+            let chunk = &mints[start..mints.len().min(start + 100)];
+            let response = call(
+                "getMultipleAccounts",
+                serde_json::json!([chunk,{"encoding":"base64","commitment":"confirmed"}]),
+            );
+            async move { (chunk, response.await) }
+        })
+        .buffered(2);
+    while let Some((chunk, response)) = mint_reads.next().await {
+        let response = response?;
         let values = json_rpc_result(&response, "Solana portfolio mints")?["value"]
             .as_array()
             .filter(|v| v.len() == chunk.len())
@@ -140,6 +157,7 @@ where
             descriptors.insert(mint.clone(), inspect_mint(mint, value)?);
         }
     }
+    drop(mint_reads);
     let epoch = if descriptors
         .values()
         .any(|descriptor| descriptor.transfer_fee.is_some())
@@ -250,7 +268,12 @@ async fn fetch_solana_assets_at(
     let mut balance_failed = false;
     let mut assets = vec![];
 
-    match fetch_solana_native_balance_at(client, url, address).await {
+    let (native, tokens) = join(
+        fetch_solana_native_balance_at(client, url, address),
+        fetch_solana_portfolio_accounts_at(client, url, address),
+    )
+    .await;
+    match native {
         Ok(lamports) => assets.push(Asset {
             solana_token: None,
             transfer_tax: None,
@@ -272,7 +295,7 @@ async fn fetch_solana_assets_at(
         }
     }
 
-    let token_accounts = match fetch_solana_portfolio_accounts_at(client, url, address).await {
+    let token_accounts = match tokens {
         Ok(accounts) => accounts,
         Err(_) => {
             balance_failed = true;

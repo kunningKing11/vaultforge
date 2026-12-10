@@ -149,6 +149,64 @@ fn parses_tron_simulated_transfer_tax_from_transfer_logs() {
 }
 
 #[test]
+fn portfolio_retains_failed_tokens_and_probes_only_positive_balances() {
+    use crate::providers::cctp::tests::MockRpc;
+    use serde_json::json;
+
+    let config = super::tron_config().unwrap();
+    let owner = config.tokens[0].token_address.as_deref().unwrap();
+    let held = super::tron_address_to_hex(owner).unwrap();
+    let failed = config.tokens[1].token_address.clone().unwrap();
+    let failed_hex = super::tron_address_to_hex(&failed).unwrap();
+    let server = MockRpc::new(move |request| match request["function_selector"].as_str() {
+        None => json!({"balance": 5}),
+        Some("balanceOf(address)") if request["contract_address"] == failed_hex => {
+            json!({"result":{"result":false}})
+        }
+        Some("balanceOf(address)") => {
+            let balance = u64::from(request["contract_address"] == held);
+            json!({"result":{"result":true},"constant_result":[format!("{balance:064x}")]})
+        }
+        Some("transfer(address,uint256)") => {
+            assert_eq!(request["contract_address"], held);
+            json!({"result":{"result":false}})
+        }
+        _ => panic!("unexpected Tron request"),
+    });
+    let cached = crate::dto::Asset {
+        solana_token: None,
+        transfer_tax: None,
+        symbol: "cached".into(),
+        unicode_symbol: None,
+        name: "Cached token".into(),
+        balance: "123".into(),
+        decimals: 6,
+        price_usd: 0.0,
+        change_24h: 0.0,
+        network: config.id.clone(),
+        token_address: Some(failed),
+    };
+    let refresh = super::super::http::tests::runtime().block_on(super::fetch_tron_assets_at(
+        &reqwest::Client::new(),
+        config,
+        &server.url,
+        owner,
+        &[cached],
+    ));
+    assert!(refresh.balance_failed);
+    assert_eq!(refresh.assets.len(), config.tokens.len() + 1);
+    assert_eq!(refresh.assets[1].balance, "1");
+    assert_eq!(refresh.assets[2].balance, "123");
+    for (asset, token) in refresh.assets[1..].iter().zip(&config.tokens) {
+        assert_eq!(asset.token_address, token.token_address);
+    }
+    assert_eq!(
+        server.requests.lock().unwrap().len(),
+        config.tokens.len() + 2
+    );
+}
+
+#[test]
 fn rejects_malformed_tron_status_and_metadata() {
     for value in [
         json!(null),

@@ -237,6 +237,106 @@ fn parses_live_evm_balance_rpc_responses_as_base_units() {
 }
 
 #[test]
+fn portfolio_batch_reduces_balance_round_trips() {
+    use crate::providers::cctp::tests::MockRpc;
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    let server = MockRpc::new(|request| {
+        std::thread::sleep(Duration::from_millis(20));
+        if let Some(batch) = request.as_array() {
+            return json!(
+                batch
+                    .iter()
+                    .map(|item| { json!({"jsonrpc":"2.0","id":item["id"],"result":"0x0"}) })
+                    .collect::<Vec<_>>()
+            );
+        }
+        json!({"jsonrpc":"2.0","id":1,"result":"0x0"})
+    });
+    let mut network = evm_config_by_id("ethereum").unwrap().clone();
+    network.rpc_url = Some(server.url.clone());
+    let owner = "0x1111111111111111111111111111111111111111";
+    let client = reqwest::Client::new();
+    super::super::http::tests::runtime().block_on(async {
+        let start = Instant::now();
+        super::fetch_evm_native_balance(&client, &network, owner)
+            .await
+            .unwrap();
+        for token in &network.tokens {
+            super::fetch_evm_token_balance(&client, &network, token, owner)
+                .await
+                .unwrap();
+        }
+        let sequential = start.elapsed();
+        assert_eq!(
+            server.requests.lock().unwrap().len(),
+            network.tokens.len() + 1
+        );
+        server.requests.lock().unwrap().clear();
+
+        let start = Instant::now();
+        let refresh = super::fetch_evm_assets(&client, &network, owner, &[]).await;
+        let batched = start.elapsed();
+        assert_eq!(server.requests.lock().unwrap().len(), 1);
+        assert!(!refresh.balance_failed);
+        assert_eq!(refresh.assets.len(), network.tokens.len() + 1);
+        eprintln!("EVM balance fixture: sequential {sequential:?}, batched {batched:?}");
+    });
+}
+
+#[test]
+fn portfolio_matches_batch_ids_and_retries_only_unusable_replies() {
+    use crate::providers::cctp::tests::MockRpc;
+    use serde_json::json;
+
+    for mode in ["complete", "partial", "rejected"] {
+        let server = MockRpc::new(move |request| {
+            if let Some(batch) = request.as_array() {
+                if mode == "rejected" {
+                    return json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600}});
+                }
+                let mut replies = batch
+                    .iter()
+                    .rev()
+                    .filter(|item| mode != "partial" || item["id"] != 1)
+                    .map(|item| json!({"jsonrpc":"2.0","id":item["id"],"result":"0x0"}))
+                    .collect::<Vec<_>>();
+                if mode == "partial" {
+                    replies.push(json!({"jsonrpc":"2.0","id":2,"result":"0x0"}));
+                }
+                return json!(replies);
+            }
+            assert!(matches!(
+                request["method"].as_str(),
+                Some("eth_call" | "eth_getBalance")
+            ));
+            json!({"jsonrpc":"2.0","id":1,"result":"0x0"})
+        });
+        let mut network = evm_config_by_id("monad").unwrap().clone();
+        network.rpc_url = Some(server.url.clone());
+        let refresh = super::super::http::tests::runtime().block_on(super::fetch_evm_assets(
+            &reqwest::Client::new(),
+            &network,
+            "0x1111111111111111111111111111111111111111",
+            &[],
+        ));
+        assert!(!refresh.balance_failed);
+        assert_eq!(refresh.assets.len(), 1 + network.tokens.len());
+        assert!(refresh.assets.iter().all(|asset| asset.balance == "0"));
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            match mode {
+                "complete" => 1,
+                "partial" => 3,
+                _ => 1 + refresh.assets.len(),
+            }
+        );
+    }
+}
+
+#[test]
 fn rejects_malformed_evm_receipt_status_height_and_hash() {
     let valid = serde_json::json!({"status":"0x1","blockNumber":"0x2a","blockHash":format!("0x{}","ab".repeat(32))});
     for (field, value) in [

@@ -62,6 +62,15 @@ pub(crate) async fn rpc_post(
     url: &str,
     body: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    rpc_post_with_batch_rejection(client, url, body, false).await
+}
+
+async fn rpc_post_with_batch_rejection(
+    client: &reqwest::Client,
+    url: &str,
+    body: &serde_json::Value,
+    batch: bool,
+) -> Result<serde_json::Value, String> {
     let mut last_err = String::new();
     for attempt in 1..=3 {
         let response = match send_with_retry(
@@ -77,6 +86,9 @@ pub(crate) async fn rpc_post(
 
         if !response.status().is_success() {
             let status = response.status();
+            if batch && matches!(status.as_u16(), 400 | 405 | 413 | 415 | 422) {
+                return Ok(serde_json::Value::Null);
+            }
             let retry_after_secs = response
                 .headers()
                 .get(reqwest::header::RETRY_AFTER)
@@ -157,6 +169,23 @@ pub(crate) async fn rpc_post_network(
             .map(|url| url.to_string()),
     );
     rpc_post_urls(client, &urls, body).await
+}
+
+/// A rejected batch allows the portfolio reader to use individual calls.
+pub(crate) async fn rpc_post_network_batch(
+    client: &reqwest::Client,
+    network_id: &str,
+    primary_url: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let mut last_error = String::new();
+    for url in std::iter::once(primary_url).chain(fallback_rpc_urls(network_id).iter().copied()) {
+        match rpc_post_with_batch_rejection(client, url, body, true).await {
+            Ok(response) => return Ok(response),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
 }
 
 pub(crate) fn json_rpc_result<'a>(

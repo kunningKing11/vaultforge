@@ -1,3 +1,5 @@
+use futures_util::{StreamExt, stream};
+
 use crate::assets::cached_asset;
 use crate::dto::{Asset, TokenTransferTax};
 use crate::providers::NetworkAssetRefresh;
@@ -30,17 +32,20 @@ pub(crate) async fn fetch_tron_native_balance(
     client: &reqwest::Client,
     address: &str,
 ) -> Result<u128, String> {
+    fetch_tron_native_balance_at(client, tron_rpc_url()?, address).await
+}
+
+async fn fetch_tron_native_balance_at(
+    client: &reqwest::Client,
+    url: &str,
+    address: &str,
+) -> Result<u128, String> {
     let owner_address = tron_address_to_hex(address)?;
     let body = serde_json::json!({
         "address": owner_address,
         "visible": false
     });
-    let json = rpc_post(
-        client,
-        &format!("{}/wallet/getaccount", tron_rpc_url()?),
-        &body,
-    )
-    .await?;
+    let json = rpc_post(client, &format!("{url}/wallet/getaccount"), &body).await?;
     Ok(json["balance"].as_u64().unwrap_or(0) as u128)
 }
 
@@ -50,7 +55,20 @@ pub(crate) async fn fetch_tron_assets(
     cached_assets: &[Asset],
 ) -> NetworkAssetRefresh {
     let config = tron_config().expect("Tron must exist in the generated network registry");
-    match fetch_tron_native_balance(client, address).await {
+    let url = config
+        .rpc_url()
+        .expect("Tron must have a portfolio RPC endpoint");
+    fetch_tron_assets_at(client, config, url, address, cached_assets).await
+}
+
+async fn fetch_tron_assets_at(
+    client: &reqwest::Client,
+    config: &NetworkConfig,
+    url: &str,
+    address: &str,
+    cached_assets: &[Asset],
+) -> NetworkAssetRefresh {
+    match fetch_tron_native_balance_at(client, url, address).await {
         Ok(sun) => {
             let mut assets = vec![Asset {
                 solana_token: None,
@@ -66,20 +84,35 @@ pub(crate) async fn fetch_tron_assets(
                 token_address: None,
             }];
             let mut balance_failed = false;
-            for token in &config.tokens {
-                let Some(token_address) = token.token_address.as_deref() else {
+            let mut jobs = stream::iter(0..config.tokens.len())
+                .map(|index| async move {
+                    let token = &config.tokens[index];
+                    let token_address = token.token_address.as_deref()?;
+                    let balance =
+                        fetch_tron_token_balance_at(client, url, address, token_address).await;
+                    let transfer_tax = match balance.as_ref() {
+                        Ok(balance) => {
+                            fetch_tron_token_transfer_tax(
+                                client,
+                                url,
+                                address,
+                                token_address,
+                                *balance,
+                                token.decimals,
+                            )
+                            .await
+                        }
+                        Err(_) => None,
+                    };
+                    Some((token, token_address, balance, transfer_tax))
+                })
+                .buffered(2);
+            while let Some(result) = jobs.next().await {
+                let Some((token, token_address, balance, transfer_tax)) = result else {
                     continue;
                 };
-                match fetch_tron_token_balance(client, address, token_address).await {
+                match balance {
                     Ok(balance) => {
-                        let transfer_tax = fetch_tron_token_transfer_tax(
-                            client,
-                            address,
-                            token_address,
-                            balance,
-                            token.decimals,
-                        )
-                        .await;
                         assets.push(Asset {
                             solana_token: None,
                             transfer_tax,
@@ -126,13 +159,22 @@ pub(crate) async fn fetch_tron_token_balance(
     owner: &str,
     contract: &str,
 ) -> Result<u128, String> {
+    fetch_tron_token_balance_at(client, tron_rpc_url()?, owner, contract).await
+}
+
+async fn fetch_tron_token_balance_at(
+    client: &reqwest::Client,
+    url: &str,
+    owner: &str,
+    contract: &str,
+) -> Result<u128, String> {
     configured_tron_token(contract)?;
     let owner =
         hex::decode(tron_address_to_hex(owner)?).map_err(|_| "Invalid Tron owner address")?;
     let parameter = format!("{}{}", "0".repeat(24), hex::encode(&owner[1..]));
     let response = rpc_post(
         client,
-        &format!("{}/wallet/triggerconstantcontract", tron_rpc_url()?),
+        &format!("{url}/wallet/triggerconstantcontract"),
         &serde_json::json!({
             "owner_address": hex::encode(owner),
             "contract_address": tron_address_to_hex(contract)?,
@@ -256,8 +298,9 @@ pub(crate) fn parse_tron_simulated_transfer_tax(
 /// Best-effort startup metadata: `triggerconstantcontract` simulates a
 /// wallet-to-probe TRC-20 transfer locally and returns its Transfer logs.
 /// It never signs or broadcasts. Unsupported or reverting probes yield no hint.
-pub(crate) async fn fetch_tron_token_transfer_tax(
+async fn fetch_tron_token_transfer_tax(
     client: &reqwest::Client,
+    url: &str,
     owner: &str,
     contract: &str,
     balance: u128,
@@ -273,7 +316,7 @@ pub(crate) async fn fetch_tron_token_transfer_tax(
     );
     let response = rpc_post(
         client,
-        &format!("{}/wallet/triggerconstantcontract", tron_rpc_url().ok()?),
+        &format!("{url}/wallet/triggerconstantcontract"),
         &serde_json::json!({
             "owner_address": owner_hex,
             "contract_address": contract_hex,
