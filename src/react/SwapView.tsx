@@ -21,6 +21,7 @@ export function SwapView({
   busy,
   run,
   onSession,
+  refreshPortfolio,
   assets,
   uniswap,
   enabledNetworks,
@@ -37,6 +38,7 @@ export function SwapView({
   busy: boolean;
   run: CctpRunner;
   onSession: (session: WalletSession) => void;
+  refreshPortfolio: () => Promise<void>;
 }) {
   const [mode, setMode] = useState<SwapMode>("uniswap");
   const [cctpPreset, setCctpPreset] = useState<CctpSwapQuote | null>(null);
@@ -127,6 +129,7 @@ export function SwapView({
           preset={cctpPreset ?? undefined}
           run={run}
           onSession={onSession}
+          refreshPortfolio={refreshPortfolio}
         />
       )}
     </VStack>

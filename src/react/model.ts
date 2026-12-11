@@ -153,6 +153,8 @@ export type AppState = {
   };
   portfolio: {
     status: "idle" | "refreshing" | "stale";
+    lastBalanceRefreshAt: number | null;
+    balanceRefreshFailures: string[];
   };
   dialogs: {
     unlockPasswordVisible: boolean;
@@ -254,6 +256,8 @@ export function createInitialAppState(): AppState {
     },
     portfolio: {
       status: "idle",
+      lastBalanceRefreshAt: null,
+      balanceRefreshFailures: [],
     },
     dialogs: {
       unlockPasswordVisible: false,
@@ -311,6 +315,9 @@ export function applyWalletSession(state: AppState, session: WalletSession): App
   return {
     ...state,
     wallet,
+    portfolio: resetWalletUi
+      ? { status: "idle", lastBalanceRefreshAt: null, balanceRefreshFailures: [] }
+      : state.portfolio,
     navigation: resetWalletUi
       ? { currentView: "dashboard", selectedActivityId: "" }
       : state.navigation,

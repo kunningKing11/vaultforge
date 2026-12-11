@@ -106,6 +106,7 @@ export function BridgeView({
   busy,
   run,
   onSession,
+  refreshPortfolio,
   onCompleted,
   preset,
   assets = [],
@@ -118,6 +119,7 @@ export function BridgeView({
   preset?: CctpSwapQuote;
   run: CctpRunner;
   onSession: (session: WalletSession) => void;
+  refreshPortfolio: () => Promise<void>;
 }) {
   const [data, setData] = useState<CctpState>({ routes: [], operations: [] });
   const [sourceChoice, setSelectedSource] = useState("");
@@ -164,9 +166,8 @@ export function BridgeView({
             (observation.title !== active.progress.title ||
               JSON.stringify(observation.tx_status) !== JSON.stringify(active.progress.tx_status))
           ) {
-            const refreshed = await walletApi.refreshPortfolio();
+            await refreshPortfolio();
             if (cancelled) return;
-            onSession(refreshed.session);
           }
           if (active.step === "AwaitingAttestation" && !active.can_mint) {
             const progress = await walletApi.pollCctpAttestation({ operationId: active.id });
@@ -188,7 +189,7 @@ export function BridgeView({
       alive.current = false;
       clearTimeout(timer);
     };
-  }, [load, onSession, run]);
+  }, [load, onSession, refreshPortfolio, run]);
 
   const busyRef = useRef(busy);
   useEffect(() => {
@@ -325,8 +326,7 @@ export function BridgeView({
       } finally {
         if (alive.current) {
           await load();
-          const refreshed = await walletApi.refreshPortfolio().catch(() => null);
-          if (alive.current && refreshed) onSession(refreshed.session);
+          if (alive.current) await refreshPortfolio();
         }
       }
     });
@@ -422,8 +422,7 @@ export function BridgeView({
           });
           if (!submitted || !alive.current || autoCancel.current) break;
           await load();
-          const refreshed = await walletApi.refreshPortfolio().catch(() => null);
-          if (alive.current && refreshed) onSession(refreshed.session);
+          if (alive.current) await refreshPortfolio();
           const before = op.step;
           for (let w = 0; w < 12 && !autoCancel.current && alive.current; w++) {
             await sleep(5000);

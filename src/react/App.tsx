@@ -263,6 +263,32 @@ function WalletApplication({
     );
   }, []);
 
+  const commitPortfolioRefresh = useCallback(
+    ({ session, warnings }: WalletRefreshResult) => {
+      const completedAt = Date.now();
+      const balanceRefreshFailures = warnings
+        .filter((warning) => warning.kind === "balance")
+        .map((warning) => warning.subject);
+      setState((current) => {
+        if (lockRequestedRef.current || !session.has_wallet || session.locked) return current;
+        const next = applyWalletSession(current, session);
+        return {
+          ...next,
+          portfolio: {
+            status: warnings.length > 0 ? "stale" : "idle",
+            lastBalanceRefreshAt:
+              balanceRefreshFailures.length === 0
+                ? completedAt
+                : next.portfolio.lastBalanceRefreshAt,
+            balanceRefreshFailures,
+          },
+        };
+      });
+      warnings.forEach((warning) => toast(refreshWarningMessage(warning), "warning"));
+    },
+    [toast],
+  );
+
   const setBusy = useCallback((busy: boolean) => {
     setState((current) => ({ ...current, operation: { busy } }));
   }, []);
@@ -286,7 +312,7 @@ function WalletApplication({
 
   const invalidatePortfolioRefresh = useCallback(() => {
     refreshIdRef.current += 1;
-    setState((current) => ({ ...current, portfolio: { status: "idle" } }));
+    setState((current) => ({ ...current, portfolio: { ...current.portfolio, status: "idle" } }));
   }, []);
 
   const lockWallet = useCallback(async () => {
@@ -361,25 +387,29 @@ function WalletApplication({
   const runRefreshCommand = useCallback(
     async (command: SessionCommand, action: () => Promise<WalletRefreshResult>) => {
       if (!beginOperation()) return false;
+      const refreshId = refreshIdRef.current;
       if (command === "refresh_portfolio") {
-        setState((current) => ({ ...current, portfolio: { status: "refreshing" } }));
+        setState((current) => ({
+          ...current,
+          portfolio: { ...current.portfolio, status: "refreshing" },
+        }));
       }
       try {
         const result = await action();
-        commitSession(result.session);
-        setState((current) => ({
-          ...current,
-          portfolio: {
-            status:
-              command === "refresh_portfolio" && result.warnings.length > 0 ? "stale" : "idle",
-          },
-        }));
-        result.warnings.forEach((warning) => toast(refreshWarningMessage(warning), "warning"));
+        if (command === "unlock_wallet") {
+          commitSession(result.session);
+          result.warnings.forEach((warning) => toast(refreshWarningMessage(warning), "warning"));
+        } else if (command !== "refresh_portfolio" || refreshId === refreshIdRef.current) {
+          commitPortfolioRefresh(result);
+        }
         toast(successMessage(command), "success");
         return true;
       } catch (error) {
-        if (command === "refresh_portfolio") {
-          setState((current) => ({ ...current, portfolio: { status: "stale" } }));
+        if (command === "refresh_portfolio" && refreshId === refreshIdRef.current) {
+          setState((current) => ({
+            ...current,
+            portfolio: { ...current.portfolio, status: "stale" },
+          }));
         }
         toast(formatError(error), "error");
         return false;
@@ -387,29 +417,31 @@ function WalletApplication({
         endOperation();
       }
     },
-    [beginOperation, commitSession, endOperation, toast],
+    [beginOperation, commitPortfolioRefresh, commitSession, endOperation, toast],
   );
 
   const refreshPortfolioInBackground = useCallback(async () => {
+    if (lockRequestedRef.current) return;
     const refreshId = ++refreshIdRef.current;
-    setState((current) => ({ ...current, portfolio: { status: "refreshing" } }));
+    setState((current) => ({
+      ...current,
+      portfolio: { ...current.portfolio, status: "refreshing" },
+    }));
 
     try {
       const result = await walletApi.refreshPortfolio();
       if (refreshId !== refreshIdRef.current || stateRef.current.wallet.status !== "unlocked")
         return;
-      commitSession(result.session);
-      setState((current) => ({
-        ...current,
-        portfolio: { status: result.warnings.length > 0 ? "stale" : "idle" },
-      }));
-      result.warnings.forEach((warning) => toast(refreshWarningMessage(warning), "warning"));
+      commitPortfolioRefresh(result);
     } catch {
       if (refreshId === refreshIdRef.current) {
-        setState((current) => ({ ...current, portfolio: { status: "stale" } }));
+        setState((current) => ({
+          ...current,
+          portfolio: { ...current.portfolio, status: "stale" },
+        }));
       }
     }
-  }, [commitSession, toast]);
+  }, [commitPortfolioRefresh]);
 
   useEffect(() => {
     const handleOffline = () => setIsOffline(true);
@@ -839,6 +871,7 @@ function WalletApplication({
           onDeleteContact={deleteContact}
           runCctp={runCctp}
           onCctpSession={commitSession}
+          refreshPortfolioInBackground={refreshPortfolioInBackground}
           uniswap={uniswap}
           selectView={selectView}
           setColorScheme={setColorScheme}
@@ -1385,6 +1418,7 @@ function WalletShell({
   onDeleteContact,
   runCctp,
   onCctpSession,
+  refreshPortfolioInBackground,
   uniswap,
   selectView,
   setColorScheme,
@@ -1409,6 +1443,7 @@ function WalletShell({
   onDeleteContact: (id: string, skipConfirmation: boolean) => Promise<boolean>;
   runCctp: CctpRunner;
   onCctpSession: (session: WalletSession) => void;
+  refreshPortfolioInBackground: () => Promise<void>;
   uniswap: UniswapController;
   selectView: (view: View) => void;
   setColorScheme: (scheme: ColorScheme) => void;
@@ -1521,6 +1556,7 @@ function WalletShell({
             onDeleteContact={onDeleteContact}
             runCctp={runCctp}
             onCctpSession={onCctpSession}
+            refreshPortfolioInBackground={refreshPortfolioInBackground}
             uniswap={uniswap}
             selectView={selectView}
             setColorScheme={setColorScheme}
@@ -1548,6 +1584,7 @@ function WalletView({
   onDeleteContact,
   runCctp,
   onCctpSession,
+  refreshPortfolioInBackground,
   uniswap,
   selectView,
   setColorScheme,
@@ -1570,6 +1607,7 @@ function WalletView({
   onDeleteContact: (id: string, skipConfirmation: boolean) => Promise<boolean>;
   runCctp: CctpRunner;
   onCctpSession: (session: WalletSession) => void;
+  refreshPortfolioInBackground: () => Promise<void>;
   uniswap: UniswapController;
   selectView: (view: View) => void;
   setColorScheme: (scheme: ColorScheme) => void;
@@ -1627,6 +1665,7 @@ function WalletView({
         busy={state.operation.busy}
         run={runCctp}
         onSession={onCctpSession}
+        refreshPortfolio={refreshPortfolioInBackground}
       />
     );
   if (state.navigation.currentView === "contacts")
@@ -1664,6 +1703,7 @@ function WalletView({
   }
   return (
     <DashboardView
+      portfolio={state.portfolio}
       selectView={selectView}
       wallet={wallet}
       collapse={wallet.groupAssetsByChain}
@@ -2418,12 +2458,14 @@ function HiddenAssetsNote({ cutoff }: { cutoff: number }) {
 function DashboardView({
   collapse,
   onCollapse,
+  portfolio,
   selectView,
   wallet,
 }: {
   selectView: (view: View) => void;
   collapse: boolean;
   onCollapse: (value: boolean) => void;
+  portfolio: AppState["portfolio"];
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
   const assets = assetGroups(wallet.assets, collapse, wallet.hideBelowUsd);
@@ -2435,9 +2477,23 @@ function DashboardView({
       <VStack gap={3}>
         <ContentCard background="bgElevation1" borderRadius={400} gap={3} padding={4}>
           <HStack alignItems="start" flexWrap="wrap" gap={3} justifyContent="space-between">
-            <Text as="h2" font="title1">
-              Portfolio
-            </Text>
+            <VStack gap={0.5}>
+              <Text as="h2" font="title1">
+                Portfolio
+              </Text>
+              {portfolio.lastBalanceRefreshAt !== null && (
+                <RelativeTime
+                  font="caption"
+                  prefix="Balances updated "
+                  timestamp={new Date(portfolio.lastBalanceRefreshAt).toISOString()}
+                />
+              )}
+              {portfolio.balanceRefreshFailures.length > 0 && (
+                <Text color="fgMuted" font="caption" textTransform="none">
+                  Balance refresh failed for {portfolio.balanceRefreshFailures.join(", ")}.
+                </Text>
+              )}
+            </VStack>
             <VStack alignItems="end" gap={0.5}>
               <Text color="fgMuted" font="label2">
                 Total value

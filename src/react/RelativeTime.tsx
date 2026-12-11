@@ -11,9 +11,13 @@ const day = 24 * hour;
 
 export function RelativeTime({
   color = "fgMuted",
+  font = "body",
+  prefix,
   timestamp,
 }: {
   color?: ThemeVars.Color;
+  font?: ThemeVars.Font;
+  prefix?: string;
   timestamp: string;
 }) {
   const [now, setNow] = useState(Date.now);
@@ -49,14 +53,19 @@ export function RelativeTime({
       as="time"
       color={color}
       dateTime={eventDate.toISOString()}
-      font="body"
+      font={font}
       noWrap
+      textTransform="none"
       title={eventDate.toLocaleString()}
     >
       {count === 0 ? (
-        "Just now"
+        prefix ? (
+          `${prefix}just now`
+        ) : (
+          "Just now"
+        )
       ) : (
-        <AnimatedNumber color={color} font="body" suffix={suffix} value={count} />
+        <AnimatedNumber color={color} font={font} prefix={prefix} suffix={suffix} value={count} />
       )}
     </Text>
   );

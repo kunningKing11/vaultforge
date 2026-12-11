@@ -8,6 +8,7 @@ export function AnimatedNumber({
   color,
   font,
   format,
+  prefix,
   suffix,
   value,
 }: {
@@ -15,13 +16,22 @@ export function AnimatedNumber({
   color?: ThemeVars.Color;
   font: ThemeVars.Font;
   format?: RollingNumberProps<"span">["format"];
+  prefix?: string;
   suffix?: string;
   value: number;
 }) {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   if (reducedMotion) {
     return (
-      <Text aria-live={ariaLive} as="span" color={color} font={font} tabularNumbers>
+      <Text
+        aria-live={ariaLive}
+        as="span"
+        color={color}
+        font={font}
+        tabularNumbers
+        textTransform="none"
+      >
+        {prefix}
         {new Intl.NumberFormat(undefined, format).format(value)}
         {suffix}
       </Text>
@@ -36,8 +46,10 @@ export function AnimatedNumber({
       digitTransitionVariant="single"
       font={font}
       format={format}
+      prefix={prefix}
       role={undefined}
       suffix={suffix}
+      textTransform="none"
       value={value}
     />
   );
