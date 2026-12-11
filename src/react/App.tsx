@@ -3546,15 +3546,17 @@ function SettingsView({
           >
             Group assets across chains
           </Switch>
-          <ShortcutButton
-            shortcut="V"
-            shortcutLabel="Save settings"
-            disabled={!hideBelowValid}
-            loading={busy}
-            type="submit"
-          >
-            Save settings
-          </ShortcutButton>
+          <HStack>
+            <ShortcutButton
+              shortcut="V"
+              shortcutLabel="Save settings"
+              disabled={!hideBelowValid}
+              loading={busy}
+              type="submit"
+            >
+              Save settings
+            </ShortcutButton>
+          </HStack>
         </VStack>
       </form>
       <ProviderCredentials />
