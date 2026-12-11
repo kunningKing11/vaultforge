@@ -1488,36 +1488,28 @@ function WalletShell({
           background="bgElevation1"
           borderedEnd={false}
           borderRadius={400}
+          className="sidebar-scroll"
           collapsed={isSidebarCollapsed}
           elevation={1}
           height="100%"
+          justifyContent="start"
           logo={(collapsed) => (
             <HStack alignItems="center" gap={2} justifyContent={collapsed ? "center" : undefined}>
               <LegacyIcon size="l" svg={walletIcon} />
               {!collapsed && <Text font="title3">{wallet.name}</Text>}
             </HStack>
           )}
-          renderEnd={(collapsed) =>
-            collapsed ? null : <AddressList copyText={copyText} wallet={wallet} />
+          position="relative"
+          renderEnd={
+            isSidebarCollapsed
+              ? undefined
+              : () => <AddressList copyText={copyText} wallet={wallet} />
           }
           styles={{
             content: isSidebarCollapsed
               ? { alignItems: "center", marginInlineStart: 0 }
               : undefined,
-            // Stretch the end section to absorb all free sidebar height so the
-            // nav above keeps exactly its natural height. The address list
-            // fills this section and scrolls internally instead of spilling
-            // past the sidebar.
-            end: {
-              width: "100%",
-              marginTop: 0,
-              paddingTop: 16,
-              flex: "1 1 auto",
-              minHeight: 0,
-              display: "flex",
-              flexDirection: "column",
-              overflow: "hidden",
-            },
+            end: { width: "100%", paddingTop: 16, flexShrink: 0 },
             logo: isSidebarCollapsed ? { alignItems: "center", paddingInlineStart: 0 } : undefined,
           }}
           width="100%"
@@ -2479,14 +2471,7 @@ function AddressList({
     ];
   });
   return (
-    <Box
-      borderedTop
-      className="address-list"
-      overflow="auto"
-      paddingTop={2}
-      style={{ flex: "1 1 auto", minHeight: 0 }}
-      width="100%"
-    >
+    <Box borderedTop className="address-list" paddingTop={2} width="100%">
       <VStack gap={1} minWidth="0" width="100%">
         <Text color="fgMuted" font="label2">
           Addresses

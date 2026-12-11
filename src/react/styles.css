@@ -107,10 +107,15 @@ textarea {
 }
 
 .sidebar {
-  position: sticky;
-  top: var(--space-3);
   height: calc(100vh - var(--space-6));
+  height: calc(100dvh - var(--space-6));
   min-height: 0;
+}
+
+.sidebar-scroll {
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
 }
 
 .sidebar .cds-SidebarItem button,
