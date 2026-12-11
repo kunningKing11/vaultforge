@@ -30,8 +30,10 @@ import { isTauri } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
+import { m } from "framer-motion";
 import QRCode from "qrcode";
 import {
+  type ComponentPropsWithoutRef,
   type SubmitEventHandler,
   useCallback,
   useEffect,
@@ -188,12 +190,18 @@ type ToastTone = "error" | "info" | "success" | "warning";
 
 type ToastFn = (message: string, tone: ToastTone) => void;
 
+const loadLayoutMotionFeatures = () => import("framer-motion").then(({ domMax }) => domMax);
+
 export function VaultForgeApp() {
   const [colorScheme, setColorScheme] = useColorScheme();
 
   return (
     <MediaQueryProvider>
-      <ThemeProvider activeColorScheme={colorScheme} theme={vaultForgeTheme}>
+      <ThemeProvider
+        activeColorScheme={colorScheme}
+        motionFeatures={loadLayoutMotionFeatures}
+        theme={vaultForgeTheme}
+      >
         <ComponentConfigProvider value={walletComponentConfig}>
           <PortalProvider>
             <WalletApplication colorScheme={colorScheme} setColorScheme={setColorScheme} />
@@ -1538,12 +1546,20 @@ function WalletShell({
           <ShortcutButton
             accessibilityLabel={item.label}
             aria-current={state.navigation.currentView === item.view ? "page" : undefined}
+            background={state.navigation.currentView === item.view ? "transparent" : undefined}
             className="mobile-nav-button"
             key={item.view}
             onClick={() => requestView(item.view)}
             shortcut={item.shortcut}
             shortcutLabel={item.label}
-            start={<LegacyIcon svg={item.icon} />}
+            start={
+              <>
+                {state.navigation.currentView === item.view && (
+                  <NavSelectionIndicator surface="mobile" />
+                )}
+                <LegacyIcon svg={item.icon} />
+              </>
+            }
             variant={state.navigation.currentView === item.view ? "primary" : "secondary"}
           >
             <span className="mobile-nav-label">{item.label}</span>
@@ -1798,11 +1814,28 @@ function LegacyIcon({ size = "m", svg }: { size?: "s" | "m" | "l"; svg: string }
   );
 }
 
+const MotionSpan = m<ComponentPropsWithoutRef<"span">>("span");
+
+function NavSelectionIndicator({ surface }: { surface: "sidebar" | "mobile" }) {
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  return (
+    <MotionSpan
+      aria-hidden="true"
+      className="nav-selection-indicator"
+      initial={false}
+      layoutId={reducedMotion ? undefined : `wallet-selection-${surface}`}
+      transition={{ layout: { duration: 0.22, ease: "easeOut" } }}
+    />
+  );
+}
+
 function LegacySidebarItemContent({
+  active,
   color,
   isCollapsed,
   title,
 }: {
+  active?: boolean;
   color: ThemeVars.Color;
   isCollapsed?: boolean;
   title: string;
@@ -1822,6 +1855,7 @@ function LegacySidebarItemContent({
       paddingX={isCollapsed ? 0 : 2}
       paddingY={isCollapsed ? 0 : 2}
     >
+      {active && <NavSelectionIndicator surface="sidebar" />}
       <LegacyIcon svg={item.icon} />
       {!isCollapsed && (
         <Text color={color} font="headline">

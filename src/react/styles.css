@@ -113,6 +113,34 @@ textarea {
   min-height: 0;
 }
 
+.sidebar .cds-SidebarItem button,
+.mobile-nav-button {
+  position: relative;
+}
+
+.sidebar .cds-SidebarItem button[aria-current="page"] {
+  background-color: transparent;
+}
+
+.sidebar-item-content > :not(.nav-selection-indicator),
+.mobile-nav-button .icon {
+  position: relative;
+  z-index: 2;
+}
+
+.nav-selection-indicator {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: var(--borderRadius-1000);
+  pointer-events: none;
+  background: var(--color-bgPrimaryWash);
+}
+
+.mobile-nav .nav-selection-indicator {
+  background: var(--color-bgPrimary);
+}
+
 .main {
   display: flex;
   flex-direction: column;
