@@ -6,7 +6,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { walletApi } from "../walletApi";
 
-export function ProviderCredentials() {
+export function ProviderCredentials({
+  onDirtyChange,
+}: {
+  onDirtyChange: (dirty: boolean) => void;
+}) {
   const operation = useRef(false);
   const [personalKey, setPersonalKey] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,6 +60,7 @@ export function ProviderCredentials() {
           const form = event.currentTarget;
           const value = new FormData(form).get("uniswap-key");
           form.reset();
+          onDirtyChange(false);
           if (typeof value === "string" && value.trim()) void update(value);
         }}
       >
@@ -66,6 +71,7 @@ export function ProviderCredentials() {
             label="Personal Uniswap API key"
             maxLength={512}
             name="uniswap-key"
+            onChange={(event) => onDirtyChange(event.target.value.trim() !== "")}
             required
             spellCheck={false}
             type="password"

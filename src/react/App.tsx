@@ -667,14 +667,15 @@ function WalletApplication({
 
   const saveWalletSettings = useCallback(
     async (settings: Parameters<typeof walletApi.updateWalletSettings>[0]) => {
-      if (!beginOperation()) return false;
+      if (!beginOperation()) return null;
       try {
-        commitSession(await walletApi.updateWalletSettings(settings));
+        const session = await walletApi.updateWalletSettings(settings);
+        commitSession(session);
         toast("Wallet settings updated.", "success");
-        return true;
+        return session;
       } catch (error) {
         toast(formatError(error), "error");
-        return false;
+        return null;
       } finally {
         endOperation();
       }
@@ -1438,7 +1439,7 @@ function WalletShell({
   onSign: (draft: SendDraft) => Promise<void>;
   onSaveSettings: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
-  ) => Promise<boolean>;
+  ) => Promise<WalletSession | null>;
   onSaveContact: (contact: ContactInput) => Promise<boolean>;
   onDeleteContact: (id: string, skipConfirmation: boolean) => Promise<boolean>;
   runCctp: CctpRunner;
@@ -1453,6 +1454,22 @@ function WalletShell({
 }) {
   const wallet = state.wallet;
   const isSidebarCollapsed = useMediaQuery("(max-width: 1199px)");
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [pendingView, setPendingView] = useState<View | null>(null);
+  const onSettingsDirtyChange = useCallback((dirty: boolean) => {
+    setSettingsDirty(dirty);
+    if (!dirty) setPendingView(null);
+  }, []);
+
+  const requestView = (view: View) => {
+    if (view === state.navigation.currentView) return;
+    if (state.navigation.currentView === "settings" && settingsDirty) {
+      setPendingView(view);
+    } else {
+      selectView(view);
+    }
+  };
+
   if (wallet.status !== "unlocked") return null;
 
   return (
@@ -1509,7 +1526,7 @@ function WalletShell({
                 active={state.navigation.currentView === item.view}
                 Component={LegacySidebarItemContent}
                 icon="home"
-                onClick={() => selectView(item.view)}
+                onClick={() => requestView(item.view)}
                 title={item.label}
               />
             </ShortcutTooltip>
@@ -1523,7 +1540,7 @@ function WalletShell({
             aria-current={state.navigation.currentView === item.view ? "page" : undefined}
             className="mobile-nav-button"
             key={item.view}
-            onClick={() => selectView(item.view)}
+            onClick={() => requestView(item.view)}
             shortcut={item.shortcut}
             shortcutLabel={item.label}
             start={<LegacyIcon svg={item.icon} />}
@@ -1538,7 +1555,7 @@ function WalletShell({
           isOffline={isOffline}
           onLock={onLock}
           onRefresh={onRefresh}
-          selectView={selectView}
+          selectView={requestView}
           state={state}
           wallet={wallet}
         />
@@ -1552,13 +1569,14 @@ function WalletShell({
             onCancelSignedTransaction={onCancelSignedTransaction}
             onSign={onSign}
             onSaveSettings={onSaveSettings}
+            onSettingsDirtyChange={onSettingsDirtyChange}
             onSaveContact={onSaveContact}
             onDeleteContact={onDeleteContact}
             runCctp={runCctp}
             onCctpSession={onCctpSession}
             refreshPortfolioInBackground={refreshPortfolioInBackground}
             uniswap={uniswap}
-            selectView={selectView}
+            selectView={requestView}
             setColorScheme={setColorScheme}
             setState={setState}
             state={state}
@@ -1567,6 +1585,41 @@ function WalletShell({
           />
         </div>
       </main>
+      {pendingView !== null && (
+        <Modal
+          accessibilityLabel="Leave settings?"
+          background="bgElevation2"
+          borderRadius={400}
+          onRequestClose={() => setPendingView(null)}
+          padding={4}
+          role="alertdialog"
+          visible
+        >
+          <VStack gap={2}>
+            <Text as="h2" font="title2">
+              Leave settings?
+            </Text>
+            <Text as="p" font="body">
+              Your unsaved changes will be lost.
+            </Text>
+            <HStack flexWrap="wrap" gap={1} justifyContent="end">
+              <Button onClick={() => setPendingView(null)} variant="secondary">
+                Stay in settings
+              </Button>
+              <Button
+                disabled={state.operation.busy}
+                onClick={() => {
+                  onSettingsDirtyChange(false);
+                  selectView(pendingView);
+                }}
+                variant="negative"
+              >
+                Discard changes
+              </Button>
+            </HStack>
+          </VStack>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -1580,6 +1633,7 @@ function WalletView({
   onCancelSignedTransaction,
   onSign,
   onSaveSettings,
+  onSettingsDirtyChange,
   onSaveContact,
   onDeleteContact,
   runCctp,
@@ -1602,7 +1656,8 @@ function WalletView({
   onSign: (draft: SendDraft) => Promise<void>;
   onSaveSettings: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
-  ) => Promise<boolean>;
+  ) => Promise<WalletSession | null>;
+  onSettingsDirtyChange: (dirty: boolean) => void;
   onSaveContact: (contact: ContactInput) => Promise<boolean>;
   onDeleteContact: (id: string, skipConfirmation: boolean) => Promise<boolean>;
   runCctp: CctpRunner;
@@ -1695,6 +1750,7 @@ function WalletView({
         checkForUpdates={checkForUpdates}
         clearWallet={clearWallet}
         colorScheme={colorScheme}
+        onDirtyChange={onSettingsDirtyChange}
         onSave={onSaveSettings}
         setColorScheme={setColorScheme}
         wallet={wallet}
@@ -3455,6 +3511,7 @@ function SettingsView({
   checkForUpdates,
   clearWallet,
   colorScheme,
+  onDirtyChange,
   onSave,
   setColorScheme,
   wallet,
@@ -3463,7 +3520,10 @@ function SettingsView({
   checkForUpdates: () => Promise<void>;
   clearWallet: () => void;
   colorScheme: ColorScheme;
-  onSave: (settings: Parameters<typeof walletApi.updateWalletSettings>[0]) => Promise<boolean>;
+  onDirtyChange: (dirty: boolean) => void;
+  onSave: (
+    settings: Parameters<typeof walletApi.updateWalletSettings>[0],
+  ) => Promise<WalletSession | null>;
   setColorScheme: (scheme: ColorScheme) => void;
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
@@ -3473,13 +3533,25 @@ function SettingsView({
   const [useCryptoSymbols, setUseCryptoSymbols] = useState(wallet.useCryptoSymbols);
   const [hideBelowUsd, setHideBelowUsd] = useState(String(wallet.hideBelowUsd));
   const [groupAssetsByChain, setGroupAssetsByChain] = useState(wallet.groupAssetsByChain);
+  const [credentialsDirty, setCredentialsDirty] = useState(false);
   const hideBelowParsed = Number(hideBelowUsd);
   const hideBelowValid =
     hideBelowUsd.trim() !== "" && Number.isFinite(hideBelowParsed) && hideBelowParsed >= 0;
+  const dirty =
+    name !== wallet.name ||
+    fiatCurrency !== wallet.fiatCurrency ||
+    autoLockTimeoutSecs !== wallet.autoLockTimeoutSecs ||
+    useCryptoSymbols !== wallet.useCryptoSymbols ||
+    !hideBelowValid ||
+    hideBelowParsed !== wallet.hideBelowUsd ||
+    groupAssetsByChain !== wallet.groupAssetsByChain ||
+    credentialsDirty;
+  useLayoutEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+
   const submit: SubmitEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault();
     if (!hideBelowValid) return;
-    await onSave({
+    const session = await onSave({
       name,
       fiatCurrency,
       autoLockTimeoutSecs,
@@ -3487,6 +3559,10 @@ function SettingsView({
       hideBelowUsd: hideBelowParsed,
       groupAssetsByChain,
     });
+    if (session?.wallet_name != null) {
+      const savedName = session.wallet_name;
+      setName((current) => (current === name ? savedName : current));
+    }
   };
   return (
     <ContentCard background="bgElevation1" borderRadius={400} gap={3} maxWidth="760px" padding={4}>
@@ -3559,7 +3635,7 @@ function SettingsView({
           </HStack>
         </VStack>
       </form>
-      <ProviderCredentials />
+      <ProviderCredentials onDirtyChange={setCredentialsDirty} />
       <Box borderedTop paddingTop={3} width="100%">
         <HStack
           alignItems="center"
