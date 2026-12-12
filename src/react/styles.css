@@ -200,6 +200,36 @@ textarea {
   max-width: none;
 }
 
+.donation-button:hover:not(:disabled) {
+  background: rgb(var(--pink70)) !important;
+}
+
+.donation-button:active:not(:disabled) {
+  background: rgb(var(--pink80)) !important;
+}
+
+.dialog-scroll-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+.dialog-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+
+.dialog-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 .onboarding {
   display: grid;
   grid-template-columns: minmax(280px, 0.85fr) minmax(0, 560px);
@@ -399,7 +429,8 @@ textarea {
 }
 
 .horizontal-scrollbar,
-.main-scrollbar {
+.main-scrollbar,
+.dialog-scrollbar {
   position: relative;
   border-radius: var(--borderRadius-1000);
   background: var(--color-bgTertiary);
@@ -424,8 +455,18 @@ textarea {
   width: 8px;
 }
 
+.dialog-scrollbar {
+  position: absolute;
+  top: 0;
+  right: -20px;
+  bottom: 0;
+  display: block;
+  width: 8px;
+}
+
 .horizontal-scrollbar > div,
-.main-scrollbar > div {
+.main-scrollbar > div,
+.dialog-scrollbar > div {
   position: absolute;
   top: 0;
   left: 0;
@@ -439,19 +480,22 @@ textarea {
   height: 100%;
 }
 
-.main-scrollbar > div {
+.main-scrollbar > div,
+.dialog-scrollbar > div {
   right: 0;
   height: 36px;
 }
 
 .horizontal-scrollbar:focus-visible,
-.main-scrollbar:focus-visible {
+.main-scrollbar:focus-visible,
+.dialog-scrollbar:focus-visible {
   outline: 2px solid var(--color-bgPrimary);
   outline-offset: 3px;
 }
 
 .horizontal-scrollbar[hidden],
-.main-scrollbar[hidden] {
+.main-scrollbar[hidden],
+.dialog-scrollbar[hidden] {
   display: none;
 }
 

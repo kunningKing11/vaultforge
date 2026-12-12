@@ -29,6 +29,31 @@ export function findAsset(assets: readonly Asset[], identity: AssetIdentity): As
   return assets.find((asset) => assetKey(asset) === key);
 }
 
+/** Registry price ID shared by the same asset across networks; unknown tokens return undefined. */
+export function registryAssetId(asset: AssetIdentity): string | undefined {
+  const network = networkById(asset.network);
+  if (!network) return undefined;
+  if (asset.token_address == null) return network.nativeAsset.coinGeckoId;
+  return network.tokens.find(
+    (token) =>
+      assetKey({ network: asset.network, token_address: token.tokenAddress }) === assetKey(asset),
+  )?.coinGeckoId;
+}
+
+/** Keeps the selected asset when switching networks if the same registry asset exists there. */
+export function matchingAssetOnNetwork(
+  current: AssetIdentity | undefined,
+  targetAssets: readonly Asset[],
+): Asset | undefined {
+  if (!current) return undefined;
+  const id = registryAssetId(current);
+  if (!id) return undefined;
+  const matches = targetAssets.filter((candidate) => registryAssetId(candidate) === id);
+  if (matches.length === 0) return undefined;
+  const isNative = current.token_address == null;
+  return matches.find((candidate) => (candidate.token_address == null) === isNative) ?? matches[0];
+}
+
 export function isPendingTransactionActivity(item: Activity): boolean {
   return (
     item.kind === "send" &&
@@ -203,9 +228,12 @@ export function sendDraftForNetwork(
   network: NetworkId,
   assets: readonly Asset[],
 ): SendDraft {
-  const networkAssets = assets.filter((asset) => asset.network === network);
+  const networkAssets = sortAssetsForSelection(assets.filter((asset) => asset.network === network));
   if (draft.network === network && findAsset(networkAssets, draft)) return draft;
-  const asset = networkAssets.find((candidate) => !candidate.token_address) ?? networkAssets[0];
+  const asset =
+    matchingAssetOnNetwork(draft, networkAssets) ??
+    networkAssets.find((candidate) => !candidate.token_address) ??
+    networkAssets[0];
   return {
     ...draft,
     network,

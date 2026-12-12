@@ -78,12 +78,24 @@ function getMainScroll(): HTMLElement | null {
   return document.querySelector<HTMLElement>("[data-main-scroll]");
 }
 
-function updateMainVerticalScrollbar(): void {
-  const scrollbar = document.querySelector<HTMLElement>('[data-vertical-scrollbar="main"]');
+function getVerticalElements(scroll: HTMLElement): VerticalScrollElements | null {
+  const scrollbar = scroll.matches("[data-main-scroll]")
+    ? document.querySelector<HTMLElement>('[data-vertical-scrollbar="main"]')
+    : scroll.parentElement?.querySelector<HTMLElement>("[data-vertical-scrollbar]");
   const thumb = scrollbar?.querySelector<HTMLElement>("[data-vertical-scrollbar-thumb]");
-  if (!scrollbar || !thumb) return;
+  return scrollbar && thumb ? { scroll, scrollbar, thumb } : null;
+}
 
-  const scroll = getMainScroll();
+function getVerticalScrollForScrollbar(scrollbar: HTMLElement): HTMLElement | null {
+  if (scrollbar.dataset.verticalScrollbar === "main") return getMainScroll();
+  return scrollbar.parentElement?.querySelector<HTMLElement>("[data-vertical-scroll]") ?? null;
+}
+
+function updateVerticalScrollbarElements(
+  scroll: HTMLElement | null,
+  scrollbar: HTMLElement,
+  thumb: HTMLElement,
+): void {
   const maxScroll = scroll ? maxScrollTop(scroll) : 0;
   const trackHeight = scrollbar.clientHeight;
   const scrollTop = scroll?.scrollTop ?? 0;
@@ -102,6 +114,19 @@ function updateMainVerticalScrollbar(): void {
   const thumbOffset = (scroll.scrollTop / maxScroll) * (trackHeight - thumbHeight);
   thumb.style.height = `${thumbHeight}px`;
   thumb.style.transform = `translateY(${thumbOffset}px)`;
+}
+
+function updateVerticalScrollbar(scroll: HTMLElement): void {
+  const elements = getVerticalElements(scroll);
+  if (!elements) return;
+  updateVerticalScrollbarElements(elements.scroll, elements.scrollbar, elements.thumb);
+}
+
+function updateMainVerticalScrollbar(): void {
+  const scrollbar = document.querySelector<HTMLElement>('[data-vertical-scrollbar="main"]');
+  const thumb = scrollbar?.querySelector<HTMLElement>("[data-vertical-scrollbar-thumb]");
+  if (!scrollbar || !thumb) return;
+  updateVerticalScrollbarElements(getMainScroll(), scrollbar, thumb);
 }
 
 function scrollHorizontalToThumbPosition(
@@ -136,11 +161,19 @@ function syncMainVerticalScrollbar(): void {
   updateMainVerticalScrollbar();
 }
 
+function syncVerticalScrollbars(scope: ParentNode = document): void {
+  syncMainVerticalScrollbar();
+  scope.querySelectorAll<HTMLElement>("[data-vertical-scroll]").forEach((scroll) => {
+    updateVerticalScrollbar(scroll);
+    resizeObserver?.observe(scroll);
+  });
+}
+
 function syncAllScrollbars(): void {
   document
     .querySelectorAll<HTMLElement>("[data-horizontal-scroll]")
     .forEach(updateHorizontalScrollbar);
-  syncMainVerticalScrollbar();
+  syncVerticalScrollbars();
 }
 
 export function syncHorizontalScrollbars(scope: ParentNode = document): void {
@@ -150,8 +183,8 @@ export function syncHorizontalScrollbars(scope: ParentNode = document): void {
   });
 }
 
-export function syncVerticalScrollbar(): void {
-  syncMainVerticalScrollbar();
+export function syncVerticalScrollbar(scope: ParentNode = document): void {
+  syncVerticalScrollbars(scope);
 }
 
 export function installScrollbarBehavior(): void {
@@ -162,6 +195,7 @@ export function installScrollbarBehavior(): void {
       const scroll = entry.target as HTMLElement;
       if (scroll.matches("[data-horizontal-scroll]")) updateHorizontalScrollbar(scroll);
       if (scroll.matches("[data-main-scroll]")) updateMainVerticalScrollbar();
+      if (scroll.matches("[data-vertical-scroll]")) updateVerticalScrollbar(scroll);
     });
   });
 
@@ -172,6 +206,7 @@ export function installScrollbarBehavior(): void {
       if (!(scroll instanceof HTMLElement)) return;
       if (scroll.matches("[data-horizontal-scroll]")) updateHorizontalScrollbar(scroll);
       if (scroll.matches("[data-main-scroll]")) updateMainVerticalScrollbar();
+      if (scroll.matches("[data-vertical-scroll]")) updateVerticalScrollbar(scroll);
     },
     true,
   );
@@ -200,14 +235,14 @@ export function installScrollbarBehavior(): void {
 
   document.addEventListener("pointerdown", (event) => {
     const target = event.target as HTMLElement;
-    const mainScrollbar = target.closest<HTMLElement>('[data-vertical-scrollbar="main"]');
-    if (mainScrollbar && !mainScrollbar.hidden) {
-      const scroll = getMainScroll();
-      const thumb = mainScrollbar.querySelector<HTMLElement>("[data-vertical-scrollbar-thumb]");
+    const verticalScrollbar = target.closest<HTMLElement>("[data-vertical-scrollbar]");
+    if (verticalScrollbar && !verticalScrollbar.hidden) {
+      const scroll = getVerticalScrollForScrollbar(verticalScrollbar);
+      const thumb = verticalScrollbar.querySelector<HTMLElement>("[data-vertical-scrollbar-thumb]");
       if (!scroll || !thumb) return;
 
-      const elements = { scroll, scrollbar: mainScrollbar, thumb };
-      const scrollbarBounds = mainScrollbar.getBoundingClientRect();
+      const elements = { scroll, scrollbar: verticalScrollbar, thumb };
+      const scrollbarBounds = verticalScrollbar.getBoundingClientRect();
       const thumbBounds = thumb.getBoundingClientRect();
       const pointerOffset = event.clientY - scrollbarBounds.top;
       const startedOnThumb = thumb.contains(target);
@@ -215,7 +250,7 @@ export function installScrollbarBehavior(): void {
 
       if (!startedOnThumb) scrollVerticalToThumbPosition(elements, pointerOffset - grabOffset);
 
-      mainScrollbar.setPointerCapture(event.pointerId);
+      verticalScrollbar.setPointerCapture(event.pointerId);
       verticalDragState = { ...elements, pointerId: event.pointerId, grabOffset };
       event.preventDefault();
       return;
@@ -297,9 +332,9 @@ export function installScrollbarBehavior(): void {
 
   document.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement;
-    const mainScrollbar = target.closest<HTMLElement>('[data-vertical-scrollbar="main"]');
-    if (mainScrollbar && !mainScrollbar.hidden) {
-      const scroll = getMainScroll();
+    const verticalScrollbar = target.closest<HTMLElement>("[data-vertical-scrollbar]");
+    if (verticalScrollbar && !verticalScrollbar.hidden) {
+      const scroll = getVerticalScrollForScrollbar(verticalScrollbar);
       if (!scroll) return;
 
       const increment = Math.max(40, scroll.clientHeight * 0.1);

@@ -5,8 +5,7 @@ import { HStack, VStack } from "@coinbase/cds-web/layout";
 import { Text } from "@coinbase/cds-web/typography";
 import { useEffect, useRef, useState } from "react";
 
-import { assetIconPath, chainIconPath } from "../assetIcons";
-import { cryptoDisplaySymbol, formatError, formatWei, toWei } from "../format";
+import { formatError, formatWei, toWei } from "../format";
 import { networkById } from "../networks";
 import type {
   Asset,
@@ -19,10 +18,13 @@ import type {
 } from "../types";
 import { AmountMaxField } from "./AmountMaxField";
 import { AnimatedNumber } from "./AnimatedNumber";
-import { CdsSelect } from "./CdsSelect";
 import { ExplorerLink } from "./ExplorerLink";
-import { assetKey, sortAssetsForSelection, sortNetworksForSelection } from "./model";
-import { PortfolioAmount } from "./PortfolioPrivacy";
+import {
+  assetKey,
+  matchingAssetOnNetwork,
+  sortAssetsForSelection,
+  sortNetworksForSelection,
+} from "./model";
 import { ShortcutButton } from "./shortcuts";
 import { slippageBasisPoints } from "./slippage";
 import { SlippagePicker } from "./SlippagePicker";
@@ -33,6 +35,13 @@ import { SwapStepper } from "./SwapStepper";
 import { SwapTokenFees } from "./SwapTokenFees";
 import { transferTaxLabelsForAssets } from "./tokenTaxLabels";
 import { TokenTaxWarning } from "./TokenTaxWarning";
+import {
+  AssetBalanceNote,
+  AssetSelect,
+  NativeMaxReserveNote,
+  NetworkSelect,
+  resolveMaxAmount,
+} from "./TransferFields";
 import { nativeSwapToken, quoteProvider } from "./uniswapFlow";
 import type { UniswapController } from "./useUniswap";
 
@@ -110,20 +119,6 @@ export function UniswapView({
   const amount =
     preset && from ? formatWei(preset.amount_base_units, from.decimals, from.decimals) : formAmount;
   const locked = busy || Boolean(preset);
-  const options = (choices: Asset[]) => {
-    const labels = choices.map(
-      (asset) =>
-        `${cryptoDisplaySymbol(asset.symbol, asset.unicode_symbol, useCryptoSymbols)} - ${asset.name}`,
-    );
-    return choices.map((asset, index) => ({
-      value: assetKey(asset),
-      icon: assetIconPath(asset),
-      label:
-        labels.indexOf(labels[index]) === labels.lastIndexOf(labels[index])
-          ? labels[index]
-          : `${labels[index]} (${asset.token_address ?? "native"})`,
-    }));
-  };
   const fromKey = from ? assetKey(from) : "";
   const toKey = to ? assetKey(to) : "";
   useEffect(() => {
@@ -167,25 +162,25 @@ export function UniswapView({
     if (!from || !network) return;
     setFormError(null);
     try {
-      if (from.token_address) {
-        if (!/^\d+$/.test(from.balance) || BigInt(from.balance) <= 0n)
-          throw new Error("No balance is available to swap.");
-        change(() => setAmount(formatWei(from.balance, from.decimals, from.decimals)));
-      } else {
-        if (!to || !destination)
-          throw new Error("Select a destination asset to calculate the network fee.");
-        const next = await controller.requestQuote({
-          network,
-          destinationNetwork: destination,
-          tokenIn: nativeSwapToken(network),
-          tokenOut: to.token_address ?? nativeSwapToken(destination),
-          amountBaseUnits: "0",
-          slippageBps: slippageBasisPoints(slippage === "Custom" ? customSlippage : slippage),
-          maxAmount: true,
-        });
-        if (next)
-          change(() => setAmount(formatWei(next.amount_base_units, from.decimals, from.decimals)));
-      }
+      const nextAmount = await resolveMaxAmount({
+        asset: from,
+        resolveNativeMax: async () => {
+          if (!to || !destination) {
+            throw new Error("Select a destination asset to calculate the network fee.");
+          }
+          const next = await controller.requestQuote({
+            network,
+            destinationNetwork: destination,
+            tokenIn: nativeSwapToken(network),
+            tokenOut: to.token_address ?? nativeSwapToken(destination),
+            amountBaseUnits: "0",
+            slippageBps: slippageBasisPoints(slippage === "Custom" ? customSlippage : slippage),
+            maxAmount: true,
+          });
+          return next ? next.amount_base_units : null;
+        },
+      });
+      if (nextAmount !== null) change(() => setAmount(nextAmount));
     } catch (failure) {
       setFormError(formatError(failure));
     }
@@ -348,69 +343,64 @@ export function UniswapView({
         )}
         {!active && !awaitingSettlement && !(onSettled && settled) && (
           <VStack gap={2}>
-            <CdsSelect
+            <NetworkSelect
+              disabled={locked}
               label="From network"
-              searchable
-              disabled={locked || networks.length === 0}
+              networks={networks}
+              onChange={(nextNetwork) =>
+                change(() => {
+                  const nextTokens = sortAssetsForSelection(
+                    assets.filter((asset) => asset.network === nextNetwork),
+                  );
+                  const matchedFrom = matchingAssetOnNetwork(from, nextTokens) ?? nextTokens[0];
+                  const matchedFromKey = matchedFrom ? assetKey(matchedFrom) : "";
+                  setSelectedNetwork(nextNetwork);
+                  setInput(matchedFromKey);
+                  if (to && assetKey(to) === matchedFromKey) setOutput("");
+                  setAmount("");
+                })
+              }
               value={network ?? ""}
-              options={networks.map((candidate) => ({
-                value: candidate.id,
-                label: candidate.name,
-                icon: chainIconPath(candidate.id),
-              }))}
-              onChange={(value) =>
-                change(() => {
-                  setSelectedNetwork(value);
-                  setInput("");
-                  setOutput("");
-                  setAmount("");
-                })
-              }
             />
-            <CdsSelect
+            <AssetSelect
+              assets={tokens}
+              disabled={locked}
               label="From asset"
-              searchable
-              disabled={locked || tokens.length === 0}
-              value={from ? assetKey(from) : ""}
-              options={options(tokens)}
-              onChange={(value) =>
+              onChange={(asset) =>
                 change(() => {
-                  setInput(value);
+                  setInput(assetKey(asset));
                   setAmount("");
                 })
               }
+              useCryptoSymbols={useCryptoSymbols}
+              value={from ? assetKey(from) : ""}
             />
-            {from && (
-              <Text color="fgMuted" font="caption" textTransform="none">
-                Cached balance:{" "}
-                <PortfolioAmount>{formatWei(from.balance, from.decimals)}</PortfolioAmount>{" "}
-                {from.symbol}. Live funds are checked before signing.
-              </Text>
-            )}
-            <CdsSelect
+            <AssetBalanceNote asset={from} useCryptoSymbols={useCryptoSymbols} />
+            <NetworkSelect
+              disabled={locked}
               label="To network"
-              searchable
-              disabled={locked || networks.length === 0}
-              value={destination ?? ""}
-              options={networks.map((candidate) => ({
-                value: candidate.id,
-                label: candidate.name,
-                icon: chainIconPath(candidate.id),
-              }))}
-              onChange={(value) =>
+              networks={networks}
+              onChange={(nextDestination) =>
                 change(() => {
-                  setDestinationChoice(value);
-                  setOutput("");
+                  const nextOutputs = sortAssetsForSelection(
+                    assets.filter(
+                      (asset) => asset.network === nextDestination && assetKey(asset) !== fromKey,
+                    ),
+                  );
+                  const matchedTo = matchingAssetOnNetwork(to, nextOutputs) ?? nextOutputs[0];
+                  setDestinationChoice(nextDestination);
+                  setOutput(matchedTo ? assetKey(matchedTo) : "");
                 })
               }
+              value={destination ?? ""}
             />
-            <CdsSelect
+            <AssetSelect
+              assets={outputs}
+              disabled={locked}
               label="To asset"
-              searchable
-              disabled={locked || outputs.length === 0}
+              onChange={(asset) => change(() => setOutput(assetKey(asset)))}
+              useCryptoSymbols={useCryptoSymbols}
               value={to ? assetKey(to) : ""}
-              options={options(outputs)}
-              onChange={(value) => change(() => setOutput(value))}
             />
             <AmountMaxField
               asset={from}
@@ -424,12 +414,7 @@ export function UniswapView({
               rate={usdExchangeRate}
               value={amount}
             />
-            {from && !from.token_address && (
-              <Text font="caption" color="fgMuted" textTransform="none">
-                Max reserves the estimated network fee
-                {network === "solana" ? " and account rent" : ""}.
-              </Text>
-            )}
+            <NativeMaxReserveNote asset={from} />
 
             <SlippagePicker
               value={slippage}

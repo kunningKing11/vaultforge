@@ -74,6 +74,8 @@ export const walletApi = {
   }) => invoke<SignedTransaction>("sign_transaction", args),
   previewBitcoinSend: (args: { amount: string }) =>
     invoke<BitcoinSendPreview>("preview_bitcoin_send", args),
+  previewMaxTransfer: (args: { network: NetworkId; to: string }) =>
+    invoke<string>("preview_max_transfer", args),
   previewTransferFee: (args: {
     to: string;
     network: NetworkId;

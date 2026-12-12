@@ -41,7 +41,7 @@ use crate::tx::solana::{
 };
 use crate::tx::tron::{sign_tron_token_transfer, sign_tron_transfer};
 use crate::tx::tx_status::{Execution, Finality, TxStatus};
-use crate::tx::xrpl::sign_xrpl_payment;
+use crate::tx::xrpl::{required_xrpl_reserve_drops, sign_xrpl_payment};
 use crate::validation::{validate_address_for_network, validate_transfer};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -970,6 +970,132 @@ pub(crate) async fn preview_bitcoin_send(
         return Err("Wallet changed during Bitcoin preview".to_string());
     }
     preview
+}
+
+pub(crate) fn max_native_send_amount(
+    balance: u128,
+    reserve: u128,
+    fee: u128,
+) -> Result<u128, String> {
+    if fee == 0 {
+        return Err("Network fee is unavailable; refresh before using Max".to_string());
+    }
+    let required = reserve
+        .checked_add(fee)
+        .ok_or_else(|| "Required fee and reserve exceed supported range".to_string())?;
+    balance
+        .checked_sub(required)
+        .filter(|amount| *amount > 0)
+        .ok_or_else(|| {
+            if reserve > 0 {
+                "Insufficient native balance after reserving the account reserve and network fee"
+                    .to_string()
+            } else {
+                "Insufficient native balance after reserving the network fee".to_string()
+            }
+        })
+}
+
+#[tauri::command]
+pub(crate) async fn preview_max_transfer(
+    state: State<'_, Mutex<AppState>>,
+    clients: State<'_, ProviderClients>,
+    network: String,
+    to: String,
+) -> Result<String, String> {
+    validate_unlocked(&state)?;
+    let (addresses, bitcoin_account, bitcoin_cache, generation) = {
+        let state = state.lock().map_err(|_| "State lock failed")?;
+        let wallet = state
+            .wallet
+            .as_ref()
+            .ok_or_else(|| "No wallet exists yet".to_string())?;
+        if !wallet.enabled_networks.iter().any(|id| id == &network) {
+            return Err(format!("{network} is not enabled for this wallet"));
+        }
+        (
+            wallet.addresses.clone(),
+            state
+                .bitcoin_account
+                .as_ref()
+                .map(|account| account.account().clone()),
+            state.bitcoin_preview.clone(),
+            state.wallet_generation,
+        )
+    };
+
+    let to = to.trim().to_string();
+    if !to.is_empty() {
+        validate_address_for_network(&to, &network)?;
+    }
+
+    let client = clients.http();
+    let max_amount = if network == "bitcoin" {
+        let account = bitcoin_account
+            .ok_or_else(|| "Bitcoin account discovery is unavailable".to_string())?;
+        let preview = bitcoin_cache.preview(client, &account, 0).await?;
+        if preview.max_send_sats == "0" {
+            return Err("Insufficient native balance after reserving the network fee".to_string());
+        }
+        preview.max_send_sats
+    } else if let Some(config) = evm_config_by_id(&network) {
+        let address = addresses
+            .get("evm")
+            .ok_or_else(|| "Wallet EVM address is not available".to_string())?;
+        let target = if to.is_empty() { address } else { &to };
+        let balance = fetch_evm_native_balance(client, config, address).await?;
+        if balance < 2 {
+            return Err("No native balance is available to send".to_string());
+        }
+        let call = build_native_transfer_call(target, 1)?;
+        let estimate = estimate_evm_call(client, config, address, &call).await?;
+        max_native_send_amount(balance, 0, estimate.max_native_fee)?.to_string()
+    } else {
+        match network.as_str() {
+            "solana" => {
+                let from = addresses
+                    .get("solana")
+                    .ok_or_else(|| "Wallet Solana address is not available".to_string())?;
+                let target = if to.is_empty() { from } else { &to };
+                let balance = fetch_solana_native_balance(client, from).await?;
+                if balance < 2 {
+                    return Err("No native balance is available to send".to_string());
+                }
+                let fee = estimate_solana_transfer_fee(client, from, target, 1).await?;
+                max_native_send_amount(balance, 0, u128::from(fee))?.to_string()
+            }
+            "tron" => {
+                let from = addresses
+                    .get("tron")
+                    .ok_or_else(|| "Wallet Tron address is not available".to_string())?;
+                let balance = fetch_tron_native_balance(client, from).await?;
+                max_native_send_amount(balance, 0, u128::from(TRON_NATIVE_FEE_SUN))?.to_string()
+            }
+            "xrpl" => {
+                let from = addresses
+                    .get("xrpl")
+                    .ok_or_else(|| "Wallet XRP Ledger address is not available".to_string())?;
+                let account = fetch_xrpl_account_info(client, from, "current")
+                    .await?
+                    .ok_or_else(|| "The XRP Ledger account is not funded yet".to_string())?;
+                let network_info = fetch_xrpl_network_info(client).await?;
+                let reserve = required_xrpl_reserve_drops(&account, &network_info)?;
+                max_native_send_amount(
+                    u128::from(account.balance_drops),
+                    u128::from(reserve),
+                    u128::from(network_info.open_ledger_fee_drops),
+                )?
+                .to_string()
+            }
+            _ => return Err(format!("Max amount is not available on {network}")),
+        }
+    };
+
+    let state = state.lock().map_err(|_| "State lock failed")?;
+    if !state.can_commit_refresh(generation) {
+        return Err("Wallet session changed while calculating Max".to_string());
+    }
+    Ok(max_amount)
 }
 
 #[tauri::command]

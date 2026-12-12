@@ -1,19 +1,8 @@
 import { weiToNumber } from "../format";
-import { networkById } from "../networks";
 import type { Asset } from "../types";
-import { assetKey } from "./model";
+import { assetKey, registryAssetId } from "./model";
 
 export type AssetGroup = { id: string; asset: Asset; members: Asset[]; valueUsd: number };
-
-function registryPriceId(asset: Asset): string | undefined {
-  const network = networkById(asset.network);
-  if (!network) return undefined;
-  if (asset.token_address == null) return network.nativeAsset.coinGeckoId;
-  return network.tokens.find(
-    (token) =>
-      assetKey({ network: asset.network, token_address: token.tokenAddress }) === assetKey(asset),
-  )?.coinGeckoId;
-}
 
 function aggregate(id: string, members: Asset[]): AssetGroup {
   if (members.length === 1)
@@ -61,7 +50,7 @@ function aggregate(id: string, members: Asset[]): AssetGroup {
 export function assetGroups(assets: Asset[], collapse: boolean, cutoff: number): AssetGroup[] {
   const groups = new Map<string, Asset[]>();
   for (const asset of assets) {
-    const priceId = collapse ? registryPriceId(asset) : undefined;
+    const priceId = collapse ? registryAssetId(asset) : undefined;
     const id = priceId ? `price:${priceId}` : assetKey(asset);
     const members = groups.get(id) ?? [];
     members.push(asset);

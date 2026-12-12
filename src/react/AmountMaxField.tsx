@@ -14,6 +14,7 @@ export function AmountMaxField({
   disabled = false,
   label,
   maxDisabled = false,
+  maxLoading = false,
   onChange,
   onMax,
   rate,
@@ -26,6 +27,7 @@ export function AmountMaxField({
   disabled?: boolean;
   label: string;
   maxDisabled?: boolean;
+  maxLoading?: boolean;
   onChange: (value: string) => void;
   onMax: () => void;
   rate: number;
@@ -47,7 +49,11 @@ export function AmountMaxField({
           />
         </Box>
         <Box className="amount-max-control">
-          <MaxAmountButton disabled={disabled || maxDisabled} onClick={onMax} />
+          <MaxAmountButton
+            disabled={disabled || maxDisabled}
+            loading={maxLoading}
+            onClick={onMax}
+          />
         </Box>
       </HStack>
       <Text color="fgMuted" font="caption" textTransform="none">

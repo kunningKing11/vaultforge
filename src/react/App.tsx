@@ -33,6 +33,7 @@ import { check } from "@tauri-apps/plugin-updater";
 import { m } from "framer-motion";
 import QRCode from "qrcode";
 import {
+  type ComponentProps,
   type ComponentPropsWithoutRef,
   type SubmitEventHandler,
   useCallback,
@@ -46,6 +47,12 @@ import licenseText from "../../LICENSE" with { type: "text" };
 import appLogoUrl from "../../src-tauri/icons/icon.svg";
 import { assetIconPath, chainIconPath, UNKNOWN_ASSET_ICON } from "../assetIcons";
 import { fiatCurrencies } from "../currencies";
+import {
+  donationDraftForNetwork,
+  donationNetworkIds,
+  donationRecipientForNetwork,
+  isDonationAddressPlaceholder,
+} from "../donations";
 import {
   cryptoDisplaySymbol,
   formatError,
@@ -140,6 +147,13 @@ import { SwapView } from "./SwapView";
 import { vaultForgeTheme, walletComponentConfig } from "./theme";
 import { transferTaxLabels } from "./tokenTaxLabels";
 import { TokenTaxWarning } from "./TokenTaxWarning";
+import {
+  AssetBalanceNote,
+  AssetSelect,
+  NativeMaxReserveNote,
+  NetworkSelect,
+  resolveMaxAmount,
+} from "./TransferFields";
 import { useTransferFeeEstimate } from "./useTransferFee";
 import { type UniswapController, useUniswap } from "./useUniswap";
 import { useUtxoPreview, UtxoPicker } from "./UtxoPicker";
@@ -602,13 +616,13 @@ function WalletApplication({
     [refreshPortfolioInBackground, runRefreshCommand],
   );
 
-  const signTransaction = useCallback(
-    async (draft: SendDraft) => {
+  const signTransfer = useCallback(
+    async (draft: SendDraft): Promise<SignedTransaction | null> => {
       const wallet = stateRef.current.wallet;
       const selectedNetwork = networkById(draft.network);
       if (wallet.status !== "unlocked" || !selectedNetwork) {
         toast("Please select a supported network.", "error");
-        return;
+        return null;
       }
       if (
         draft.destinationTag !== null &&
@@ -617,24 +631,20 @@ function WalletApplication({
           draft.destinationTag > 0xffff_ffff)
       ) {
         toast("Destination tag must be an integer from 0 to 4,294,967,295.", "error");
-        return;
+        return null;
       }
       if (draft.destinationTag !== null && draft.network !== "xrpl") {
         toast("Destination tags are only supported for XRP Ledger payments.", "error");
-        return;
+        return null;
       }
 
       const asset = findAsset(wallet.assets, draft);
       if (!asset) {
         toast("Selected asset is no longer available.", "error");
-        return;
+        return null;
       }
-      if (!beginOperation()) return;
+      if (!beginOperation()) return null;
 
-      setState((current) => ({
-        ...current,
-        send: { ...current.send, draft },
-      }));
       try {
         const signedTransaction = await walletApi.signTransaction({
           to: draft.to,
@@ -647,20 +657,74 @@ function WalletApplication({
           utxoCount: draft.network === "bitcoin" ? draft.utxoCount : null,
         });
         if (!lockRequestedRef.current && stateRef.current.wallet.status === "unlocked") {
-          setState((current) => ({
-            ...current,
-            send: { ...current.send, signedTransaction },
-          }));
-          toast("Transaction signed locally.", "success");
-        } else {
-          await walletApi.cancelSignedTransaction({
-            network: signedTransaction.network,
-            from: signedTransaction.from,
-            nonce: signedTransaction.nonce,
-          });
+          return signedTransaction;
         }
+        await walletApi.cancelSignedTransaction({
+          network: signedTransaction.network,
+          from: signedTransaction.from,
+          nonce: signedTransaction.nonce,
+        });
       } catch (error) {
         toast(formatError(error), "error");
+      } finally {
+        endOperation();
+      }
+      return null;
+    },
+    [beginOperation, endOperation, toast],
+  );
+
+  const signTransaction = useCallback(
+    async (draft: SendDraft) => {
+      setState((current) => ({
+        ...current,
+        send: { ...current.send, draft },
+      }));
+      const signedTransaction = await signTransfer(draft);
+      if (!signedTransaction) return;
+      setState((current) => ({
+        ...current,
+        send: { ...current.send, signedTransaction },
+      }));
+      toast("Transaction signed locally.", "success");
+    },
+    [signTransfer, toast],
+  );
+
+  const broadcastSignedTransfer = useCallback(
+    async (signed: SignedTransaction) => {
+      if (!window.confirm("Broadcast this signed transaction to the chain RPC?")) return false;
+      return runSessionCommand("send_transaction", () => walletApi.sendTransaction({ signed }));
+    },
+    [runSessionCommand],
+  );
+
+  const broadcastSignedTransaction = useCallback(async () => {
+    const signed = stateRef.current.send.signedTransaction;
+    if (!signed) return;
+    const success = await broadcastSignedTransfer(signed);
+    if (success) {
+      setState((current) => ({
+        ...current,
+        send: { draft: emptySendDraft(), signedTransaction: null },
+      }));
+    }
+  }, [broadcastSignedTransfer]);
+
+  const cancelSignedTransfer = useCallback(
+    async (signed: SignedTransaction) => {
+      if (!beginOperation()) return false;
+      try {
+        await walletApi.cancelSignedTransaction({
+          network: signed.network,
+          from: signed.from,
+          nonce: signed.nonce,
+        });
+        toast("Signed transaction canceled.", "success");
+        return true;
+      } catch (error) {
+        toast(formatError(error), "error");
+        return false;
       } finally {
         endOperation();
       }
@@ -668,40 +732,17 @@ function WalletApplication({
     [beginOperation, endOperation, toast],
   );
 
-  const broadcastSignedTransaction = useCallback(async () => {
-    const signed = stateRef.current.send.signedTransaction;
-    if (!signed || !window.confirm("Broadcast this signed transaction to the chain RPC?")) return;
-    const success = await runSessionCommand("send_transaction", () =>
-      walletApi.sendTransaction({ signed }),
-    );
-    if (success) {
-      setState((current) => ({
-        ...current,
-        send: { draft: emptySendDraft(), signedTransaction: null },
-      }));
-    }
-  }, [runSessionCommand]);
-
   const cancelSignedTransaction = useCallback(async () => {
     const signed = stateRef.current.send.signedTransaction;
-    if (!signed || !beginOperation()) return;
-    try {
-      await walletApi.cancelSignedTransaction({
-        network: signed.network,
-        from: signed.from,
-        nonce: signed.nonce,
-      });
+    if (!signed) return;
+    const success = await cancelSignedTransfer(signed);
+    if (success) {
       setState((current) => ({
         ...current,
         send: { ...current.send, signedTransaction: null },
       }));
-      toast("Signed transaction canceled.", "success");
-    } catch (error) {
-      toast(formatError(error), "error");
-    } finally {
-      endOperation();
     }
-  }, [beginOperation, endOperation, toast]);
+  }, [cancelSignedTransfer]);
 
   const runCctp = useCallback(
     async <T,>(action: () => Promise<T>, options?: { silent?: boolean }): Promise<T | null> => {
@@ -927,10 +968,13 @@ function WalletApplication({
           copyText={copyText}
           isOffline={isOffline}
           onBroadcast={broadcastSignedTransaction}
+          onBroadcastDonation={broadcastSignedTransfer}
+          onCancelDonation={cancelSignedTransfer}
           onCancelSignedTransaction={cancelSignedTransaction}
           onLock={() => void lockWallet()}
           onRefresh={() => void refreshPortfolio()}
           onSign={signTransaction}
+          onSignDonation={signTransfer}
           onSaveSettings={saveWalletSettings}
           portfolioRefresh={{ minutes: portfolioRefreshMinutes, save: savePortfolioRefreshMinutes }}
           onSaveContact={saveContact}
@@ -1468,6 +1512,26 @@ function LockedView({
   );
 }
 
+function WalletDialog({
+  children,
+  styles,
+  visible = true,
+  ...props
+}: Omit<ComponentProps<typeof Modal>, "visible"> & { visible?: boolean }) {
+  return (
+    <Modal
+      background="bgElevation2"
+      borderRadius={400}
+      padding={4}
+      {...props}
+      styles={{ ...styles, overlay: { position: "fixed", ...styles?.overlay } }}
+      visible={visible}
+    >
+      {children}
+    </Modal>
+  );
+}
+
 function WalletShell({
   checkForUpdates,
   clearWallet,
@@ -1475,10 +1539,13 @@ function WalletShell({
   copyText,
   isOffline,
   onBroadcast,
+  onBroadcastDonation,
+  onCancelDonation,
   onCancelSignedTransaction,
   onLock,
   onRefresh,
   onSign,
+  onSignDonation,
   onSaveSettings,
   portfolioRefresh,
   onSaveContact,
@@ -1499,10 +1566,13 @@ function WalletShell({
   copyText: (value: string, message: string) => Promise<void>;
   isOffline: boolean;
   onBroadcast: () => Promise<void>;
+  onBroadcastDonation: (signed: SignedTransaction) => Promise<boolean>;
+  onCancelDonation: (signed: SignedTransaction) => Promise<boolean>;
   onCancelSignedTransaction: () => Promise<void>;
   onLock: () => void;
   onRefresh: () => void;
   onSign: (draft: SendDraft) => Promise<void>;
+  onSignDonation: (draft: SendDraft) => Promise<SignedTransaction | null>;
   onSaveSettings: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<WalletSession | null>;
@@ -1523,6 +1593,7 @@ function WalletShell({
   const isSidebarCollapsed = useMediaQuery("(max-width: 1199px)");
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [pendingView, setPendingView] = useState<View | null>(null);
+  const [donationVisible, setDonationVisible] = useState(false);
   const onSettingsDirtyChange = useCallback((dirty: boolean) => {
     setSettingsDirty(dirty);
     if (!dirty) setPendingView(null);
@@ -1634,6 +1705,7 @@ function WalletShell({
             copyText={copyText}
             onBroadcast={onBroadcast}
             onCancelSignedTransaction={onCancelSignedTransaction}
+            onOpenDonation={() => setDonationVisible(true)}
             onSign={onSign}
             onSaveSettings={onSaveSettings}
             portfolioRefresh={portfolioRefresh}
@@ -1653,15 +1725,22 @@ function WalletShell({
           />
         </div>
       </main>
+      {donationVisible && (
+        <DonationDialog
+          busy={state.operation.busy}
+          onBroadcast={onBroadcastDonation}
+          onCancel={onCancelDonation}
+          onClose={() => setDonationVisible(false)}
+          onSign={onSignDonation}
+          toast={toast}
+          wallet={wallet}
+        />
+      )}
       {pendingView !== null && (
-        <Modal
+        <WalletDialog
           accessibilityLabel="Leave settings?"
-          background="bgElevation2"
-          borderRadius={400}
           onRequestClose={() => setPendingView(null)}
-          padding={4}
           role="alertdialog"
-          visible
         >
           <VStack gap={2}>
             <Text as="h2" font="title2">
@@ -1686,7 +1765,7 @@ function WalletShell({
               </Button>
             </HStack>
           </VStack>
-        </Modal>
+        </WalletDialog>
       )}
     </div>
   );
@@ -1699,6 +1778,7 @@ function WalletView({
   copyText,
   onBroadcast,
   onCancelSignedTransaction,
+  onOpenDonation,
   onSign,
   onSaveSettings,
   portfolioRefresh,
@@ -1722,6 +1802,7 @@ function WalletView({
   copyText: (value: string, message: string) => Promise<void>;
   onBroadcast: () => Promise<void>;
   onCancelSignedTransaction: () => Promise<void>;
+  onOpenDonation: () => void;
   onSign: (draft: SendDraft) => Promise<void>;
   onSaveSettings: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
@@ -1763,6 +1844,7 @@ function WalletView({
         onSign={onSign}
         setState={setState}
         state={state}
+        toast={toast}
         wallet={wallet}
       />
     );
@@ -1821,6 +1903,7 @@ function WalletView({
         clearWallet={clearWallet}
         colorScheme={colorScheme}
         onDirtyChange={onSettingsDirtyChange}
+        onOpenDonation={onOpenDonation}
         onSave={onSaveSettings}
         portfolioRefresh={portfolioRefresh}
         setColorScheme={setColorScheme}
@@ -2797,6 +2880,7 @@ function SendView({
   onSign,
   setState,
   state,
+  toast,
   wallet,
 }: {
   busy: boolean;
@@ -2805,6 +2889,7 @@ function SendView({
   onSign: (draft: SendDraft) => Promise<void>;
   setState: React.Dispatch<React.SetStateAction<AppState>>;
   state: AppState;
+  toast: ToastFn;
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
   if (state.send.signedTransaction) {
@@ -2822,8 +2907,11 @@ function SendView({
     <SendForm
       busy={busy}
       draft={state.send.draft}
+      onDraftChange={(draft) =>
+        setState((current) => ({ ...current, send: { ...current.send, draft } }))
+      }
       onSign={onSign}
-      setState={setState}
+      toast={toast}
       wallet={wallet}
     />
   );
@@ -2831,20 +2919,39 @@ function SendView({
 
 function SendForm({
   busy,
+  disabled = false,
   draft,
+  embedded = false,
+  enabledNetworkIds,
+  onDraftChange,
   onSign,
-  setState,
+  recipient,
+  toast,
   wallet,
 }: {
   busy: boolean;
+  disabled?: boolean;
   draft: SendDraft;
-  onSign: (draft: SendDraft) => Promise<void>;
-  setState: React.Dispatch<React.SetStateAction<AppState>>;
+  embedded?: boolean;
+  enabledNetworkIds?: readonly NetworkId[];
+  onDraftChange: (draft: SendDraft) => void;
+  onSign: (draft: SendDraft) => Promise<unknown>;
+  recipient?: string;
+  toast: ToastFn;
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
+  const networkIds = enabledNetworkIds ?? wallet.enabledNetworks;
   const selectedAssetId = assetKey(draft);
+  const [maxLoading, setMaxLoading] = useState(false);
+  const maxRequestRef = useRef(0);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  useEffect(() => {
+    maxRequestRef.current += 1;
+    setMaxLoading(false);
+  }, [draft.network, selectedAssetId]);
   const gasWarning = lowGasWarnings(wallet.assets).get(draft.network);
-  const availableNetworks = sortNetworksForSelection(wallet.enabledNetworks, wallet.assets);
+  const availableNetworks = sortNetworksForSelection(networkIds, wallet.assets);
   const availableAssets = sortAssetsForSelection(
     wallet.assets.filter((asset) => asset.network === draft.network),
   );
@@ -2871,6 +2978,8 @@ function SendForm({
       enteredBaseUnits = "";
     }
   }
+  const feeRecipient =
+    recipient !== undefined ? (isDonationAddressPlaceholder(recipient) ? "" : recipient) : draft.to;
   const bitcoinPreview = useUtxoPreview(
     draft.network === "bitcoin" && !draft.token_address ? (bitcoinAmountSats ?? "0") : null,
     (amount) => walletApi.previewBitcoinSend({ amount }),
@@ -2879,49 +2988,232 @@ function SendForm({
     amount: enteredBaseUnits,
     network: draft.network,
     tokenAddress: draft.token_address,
-    to: draft.to,
+    to: feeRecipient,
   });
   const nativeFeeAsset = wallet.assets.find(
     (asset) => asset.network === draft.network && asset.token_address === null,
   );
-  const maxUnavailable = Boolean(
-    hasSelectedAsset && !draft.token_address && draft.network !== "bitcoin",
-  );
-  const maxDisabled =
-    !hasSelectedAsset ||
-    maxUnavailable ||
-    (draft.network === "bitcoin" &&
-      (!bitcoinPreview.preview || bitcoinPreview.preview.maxSendSats === "0"));
+  const maxDisabled = !hasSelectedAsset || maxLoading;
   const updateDraft = (update: (current: SendDraft) => SendDraft) => {
-    setState((current) => ({
-      ...current,
-      send: { ...current.send, draft: update(current.send.draft) },
-    }));
+    onDraftChange(update(draft));
   };
-  const applyMaxAmount = () => {
+  const applyMaxAmount = async () => {
     const asset = findAsset(availableAssets, draft);
     if (!asset) return;
-    if (draft.network === "bitcoin" && !draft.token_address) {
-      const max = bitcoinPreview.preview?.maxSendSats;
-      if (!max || max === "0") return;
-      updateDraft((current) => ({
-        ...current,
-        amount: formatWei(max, asset.decimals, asset.decimals),
-      }));
-      return;
-    }
-    if (draft.token_address) {
-      updateDraft((current) => ({
-        ...current,
-        amount: formatWei(asset.balance, asset.decimals, asset.decimals),
-      }));
+    const requestId = ++maxRequestRef.current;
+    const targetKey = assetKey(asset);
+    setMaxLoading(true);
+    try {
+      const nextAmount = await resolveMaxAmount({
+        asset,
+        resolveNativeMax: async () => {
+          if (asset.network === "bitcoin") {
+            const cached = bitcoinPreview.preview?.maxSendSats;
+            if (cached && cached !== "0") return cached;
+          }
+          return walletApi.previewMaxTransfer({
+            network: asset.network,
+            to: feeRecipient,
+          });
+        },
+      });
+      if (
+        nextAmount !== null &&
+        maxRequestRef.current === requestId &&
+        assetKey(draftRef.current) === targetKey
+      ) {
+        onDraftChange({ ...draftRef.current, amount: nextAmount });
+      }
+    } catch (error) {
+      if (maxRequestRef.current === requestId) toast(formatError(error), "error");
+    } finally {
+      if (maxRequestRef.current === requestId) setMaxLoading(false);
     }
   };
   const submit: SubmitEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
-    if (!hasSelectedAsset || !wallet.enabledNetworks.includes(draft.network)) return;
-    void onSign(draft);
+    if (disabled || !hasSelectedAsset || !networkIds.includes(draft.network)) return;
+    void onSign(recipient ? { ...draft, to: recipient } : draft);
   };
+  const form = (
+    <form onSubmit={submit}>
+      <VStack gap={2}>
+        <NetworkSelect
+          label="Network"
+          networks={availableNetworks}
+          onChange={(networkId) =>
+            updateDraft((current) => sendDraftForNetwork(current, networkId, wallet.assets))
+          }
+          value={draft.network}
+        />
+        {gasWarning && (
+          <Banner
+            color="fgWarning"
+            showDismiss={false}
+            startIcon="warning"
+            startIconColor="currentColor"
+            variant="warning"
+          >
+            <Text color="currentColor" font="label2">
+              {gasWarning}
+            </Text>
+          </Banner>
+        )}
+        <Grid
+          gap={2}
+          templateColumns="minmax(0, 1fr) minmax(0, min(220px, calc((100% - var(--space-2)) / 2)))"
+          width="100%"
+        >
+          <Box minWidth={0} width="100%">
+            <AssetSelect
+              assets={availableAssets}
+              label="Asset"
+              onChange={(asset) =>
+                updateDraft((current) => ({
+                  ...current,
+                  symbol: asset.symbol,
+                  network: asset.network,
+                  token_address: asset.token_address ?? null,
+                  amount: assetKey(current) === assetKey(asset) ? current.amount : "",
+                  utxoAuto: true,
+                  utxoCount: null,
+                }))
+              }
+              useCryptoSymbols={wallet.useCryptoSymbols}
+              value={hasSelectedAsset ? selectedAssetId : ""}
+            />
+          </Box>
+          <Box minWidth={0} width="100%">
+            <AmountMaxField
+              asset={selectedSendAsset}
+              baseUnits={enteredBaseUnits}
+              currency={wallet.fiatCurrency}
+              label={
+                draft.network === "solana" && draft.token_address ? "Amount to debit" : "Amount"
+              }
+              maxDisabled={maxDisabled}
+              maxLoading={maxLoading}
+              onChange={(value) => updateDraft((current) => ({ ...current, amount: value }))}
+              onMax={() => void applyMaxAmount()}
+              rate={wallet.usdExchangeRate}
+              required
+              value={draft.amount}
+            />
+          </Box>
+        </Grid>
+        <AssetBalanceNote asset={selectedSendAsset} useCryptoSymbols={wallet.useCryptoSymbols} />
+        <NativeMaxReserveNote asset={selectedSendAsset} />
+        {draft.network !== "bitcoin" && !transferFee.preview && transferFee.loading && (
+          <Text color="fgMuted" font="caption" textTransform="none">
+            Estimating network fee…
+          </Text>
+        )}
+        {draft.network !== "bitcoin" && transferFee.preview && nativeFeeAsset && (
+          <Text color="fgMuted" font="caption" textTransform="none">
+            Network fee estimate:{" "}
+            {formatWei(
+              transferFee.preview.feeAmount,
+              transferFee.preview.decimals,
+              transferFee.preview.decimals,
+            )}{" "}
+            {displayAssetSymbol(nativeFeeAsset, wallet)}
+            {feeFiatSuffix(transferFee.preview.feeAmount, nativeFeeAsset, wallet)}
+          </Text>
+        )}
+        {draft.network === "solana" && draft.token_address && (
+          <Text color="fgMuted" font="body">
+            Token transfer fees are included in this amount. Review the recipient’s net amount
+            before broadcast.
+          </Text>
+        )}
+        {availableAssets.length === 0 && (
+          <Text color="fgMuted" font="body">
+            No assets are available on this network.
+          </Text>
+        )}
+        {recipient ? (
+          <VStack gap={1}>
+            <Text color="fgMuted" font="label2">
+              Donation address
+            </Text>
+            <Text font="body" style={{ wordBreak: "break-all" }}>
+              {recipient}
+            </Text>
+          </VStack>
+        ) : (
+          <RecipientField
+            contacts={wallet.contacts}
+            network={draft.network}
+            onChange={(value) => updateDraft((current) => ({ ...current, to: value }))}
+            placeholder={sendAddressPlaceholder(draft.network)}
+            value={draft.to}
+          />
+        )}
+        {draft.network === "bitcoin" &&
+          !draft.token_address &&
+          selectedSendAsset &&
+          bitcoinAmountSats &&
+          bitcoinAmountSats !== "0" && (
+            <UtxoPicker
+              auto={draft.utxoAuto}
+              count={draft.utxoCount}
+              error={bitcoinPreview.error}
+              feeDecimals={selectedSendAsset.decimals}
+              feeFiat={(fee) =>
+                swapFiatValue(fee, selectedSendAsset, wallet.fiatCurrency, wallet.usdExchangeRate)
+              }
+              feeSymbol={displayAssetSymbol(selectedSendAsset, wallet)}
+              loading={bitcoinPreview.loading}
+              onChange={(utxoAuto, utxoCount) =>
+                updateDraft((current) => ({ ...current, utxoAuto, utxoCount }))
+              }
+              preview={bitcoinPreview.preview}
+              title="Bitcoin UTXOs"
+            />
+          )}
+        {draft.network === "xrpl" && (
+          <TextInput
+            label="Destination tag"
+            max="4294967295"
+            min="0"
+            onChange={(event) =>
+              updateDraft((current) => ({
+                ...current,
+                destinationTag: event.target.value === "" ? null : Number(event.target.value),
+              }))
+            }
+            placeholder="Required by some exchanges"
+            step="1"
+            type="number"
+            value={draft.destinationTag ?? ""}
+          />
+        )}
+        <TextInput
+          label="Note"
+          onChange={(event) => updateDraft((current) => ({ ...current, note: event.target.value }))}
+          placeholder="Optional transaction memo"
+          value={draft.note}
+        />
+        <HStack alignItems="center" gap={2}>
+          <TokenTaxWarning
+            labels={
+              selectedSendAsset
+                ? transferTaxLabels(
+                    selectedSendAsset,
+                    enteredBaseUnits || null,
+                    displayAssetSymbol(selectedSendAsset, wallet),
+                  )
+                : []
+            }
+          />
+          <Button disabled={disabled || !hasSelectedAsset} loading={busy} type="submit">
+            Sign transaction
+          </Button>
+        </HStack>
+      </VStack>
+    </form>
+  );
+  if (embedded) return form;
   return (
     <ContentCard background="bgElevation1" borderRadius={400} gap={3} maxWidth="760px" padding={4}>
       <VStack gap={1}>
@@ -2936,191 +3228,7 @@ function SendForm({
           the transaction.
         </Text>
       </VStack>
-      <form onSubmit={submit}>
-        <VStack gap={2}>
-          <CdsSelect
-            label="Network"
-            searchable
-            onChange={(networkId) => {
-              const network = availableNetworks.find((candidate) => candidate.id === networkId);
-              if (network)
-                updateDraft((current) => sendDraftForNetwork(current, network.id, wallet.assets));
-            }}
-            options={availableNetworks.map((network) => ({
-              label: network.name,
-              icon: chainIconPath(network.id),
-              value: network.id,
-            }))}
-            style={{ width: "100%" }}
-            value={draft.network}
-          />
-          {gasWarning && (
-            <Banner
-              color="fgWarning"
-              showDismiss={false}
-              startIcon="warning"
-              startIconColor="currentColor"
-              variant="warning"
-            >
-              <Text color="currentColor" font="label2">
-                {gasWarning}
-              </Text>
-            </Banner>
-          )}
-          <Grid
-            gap={2}
-            templateColumns="minmax(0, 1fr) minmax(0, min(220px, calc((100% - var(--space-2)) / 2)))"
-            width="100%"
-          >
-            <Box minWidth={0} width="100%">
-              <CdsSelect
-                label="Asset"
-                searchable
-                disabled={availableAssets.length === 0}
-                onChange={(value) => {
-                  const asset = availableAssets.find((candidate) => assetKey(candidate) === value);
-                  if (!asset) return;
-                  updateDraft((current) => ({
-                    ...current,
-                    symbol: asset.symbol,
-                    network: asset.network,
-                    token_address: asset.token_address ?? null,
-                    amount: assetKey(current) === assetKey(asset) ? current.amount : "",
-                    utxoAuto: true,
-                    utxoCount: null,
-                  }));
-                }}
-                options={availableAssets.map((asset) => ({
-                  label: `${displayAssetSymbol(asset, wallet)} - ${asset.name}`,
-                  icon: assetIconPath(asset),
-                  value: assetKey(asset),
-                }))}
-                style={{ width: "100%" }}
-                value={hasSelectedAsset ? selectedAssetId : ""}
-              />
-            </Box>
-            <Box minWidth={0} width="100%">
-              <AmountMaxField
-                asset={selectedSendAsset}
-                baseUnits={enteredBaseUnits}
-                currency={wallet.fiatCurrency}
-                label={
-                  draft.network === "solana" && draft.token_address ? "Amount to debit" : "Amount"
-                }
-                maxDisabled={maxDisabled}
-                onChange={(value) => updateDraft((current) => ({ ...current, amount: value }))}
-                onMax={applyMaxAmount}
-                rate={wallet.usdExchangeRate}
-                required
-                value={draft.amount}
-              />
-            </Box>
-          </Grid>
-          {maxUnavailable && (
-            <Text color="fgMuted" font="body">
-              Max is unavailable for native {draft.symbol}; the network fee must be reserved.
-            </Text>
-          )}
-          {draft.network !== "bitcoin" && !transferFee.preview && transferFee.loading && (
-            <Text color="fgMuted" font="caption" textTransform="none">
-              Estimating network fee…
-            </Text>
-          )}
-          {draft.network !== "bitcoin" && transferFee.preview && nativeFeeAsset && (
-            <Text color="fgMuted" font="caption" textTransform="none">
-              Network fee estimate:{" "}
-              {formatWei(
-                transferFee.preview.feeAmount,
-                transferFee.preview.decimals,
-                transferFee.preview.decimals,
-              )}{" "}
-              {displayAssetSymbol(nativeFeeAsset, wallet)}
-              {feeFiatSuffix(transferFee.preview.feeAmount, nativeFeeAsset, wallet)}
-            </Text>
-          )}
-          {draft.network === "solana" && draft.token_address && (
-            <Text color="fgMuted" font="body">
-              Token transfer fees are included in this amount. Review the recipient’s net amount
-              before broadcast.
-            </Text>
-          )}
-          {availableAssets.length === 0 && (
-            <Text color="fgMuted" font="body">
-              No assets are available on this network.
-            </Text>
-          )}
-          <RecipientField
-            contacts={wallet.contacts}
-            network={draft.network}
-            onChange={(value) => updateDraft((current) => ({ ...current, to: value }))}
-            placeholder={sendAddressPlaceholder(draft.network)}
-            value={draft.to}
-          />
-          {draft.network === "bitcoin" &&
-            !draft.token_address &&
-            selectedSendAsset &&
-            bitcoinAmountSats &&
-            bitcoinAmountSats !== "0" && (
-              <UtxoPicker
-                auto={draft.utxoAuto}
-                count={draft.utxoCount}
-                error={bitcoinPreview.error}
-                feeDecimals={selectedSendAsset.decimals}
-                feeFiat={(fee) =>
-                  swapFiatValue(fee, selectedSendAsset, wallet.fiatCurrency, wallet.usdExchangeRate)
-                }
-                feeSymbol={displayAssetSymbol(selectedSendAsset, wallet)}
-                loading={bitcoinPreview.loading}
-                onChange={(utxoAuto, utxoCount) =>
-                  updateDraft((current) => ({ ...current, utxoAuto, utxoCount }))
-                }
-                preview={bitcoinPreview.preview}
-                title="Bitcoin UTXOs"
-              />
-            )}
-          {draft.network === "xrpl" && (
-            <TextInput
-              label="Destination tag"
-              max="4294967295"
-              min="0"
-              onChange={(event) =>
-                updateDraft((current) => ({
-                  ...current,
-                  destinationTag: event.target.value === "" ? null : Number(event.target.value),
-                }))
-              }
-              placeholder="Required by some exchanges"
-              step="1"
-              type="number"
-              value={draft.destinationTag ?? ""}
-            />
-          )}
-          <TextInput
-            label="Note"
-            onChange={(event) =>
-              updateDraft((current) => ({ ...current, note: event.target.value }))
-            }
-            placeholder="Optional transaction memo"
-            value={draft.note}
-          />
-          <HStack alignItems="center" gap={2}>
-            <TokenTaxWarning
-              labels={
-                selectedSendAsset
-                  ? transferTaxLabels(
-                      selectedSendAsset,
-                      enteredBaseUnits || null,
-                      displayAssetSymbol(selectedSendAsset, wallet),
-                    )
-                  : []
-              }
-            />
-            <Button disabled={!hasSelectedAsset} loading={busy} type="submit">
-              Sign transaction
-            </Button>
-          </HStack>
-        </VStack>
-      </form>
+      {form}
     </ContentCard>
   );
 }
@@ -3616,12 +3724,181 @@ function ActivityView({
   );
 }
 
+function DonationDialog({
+  busy,
+  onBroadcast,
+  onCancel,
+  onClose,
+  onSign,
+  toast,
+  wallet,
+}: {
+  busy: boolean;
+  onBroadcast: (signed: SignedTransaction) => Promise<boolean>;
+  onCancel: (signed: SignedTransaction) => Promise<boolean>;
+  onClose: () => void;
+  onSign: (draft: SendDraft) => Promise<SignedTransaction | null>;
+  toast: ToastFn;
+  wallet: Extract<WalletState, { status: "unlocked" }>;
+}) {
+  const networkIds = donationNetworkIds(wallet.enabledNetworks);
+  const availableNetworks = sortNetworksForSelection(networkIds, wallet.assets);
+  const [draft, setDraft] = useState<SendDraft>(() => {
+    const network = availableNetworks[0]?.id;
+    return network ? donationDraftForNetwork(network, wallet.assets) : emptySendDraft();
+  });
+  const [signed, setSigned] = useState<SignedTransaction | null>(null);
+  const scrollWrapRef = useRef<HTMLDivElement>(null);
+  const recipient = donationRecipientForNetwork(draft.network);
+  const placeholder = recipient ? isDonationAddressPlaceholder(recipient.address) : false;
+
+  useLayoutEffect(() => {
+    syncVerticalScrollbar(scrollWrapRef.current ?? document);
+  });
+
+  const updateDraft = (next: SendDraft) => {
+    const nextRecipient = donationRecipientForNetwork(next.network);
+    if (!nextRecipient) {
+      setDraft(next);
+      return;
+    }
+    const networkChanged = next.network !== draft.network;
+    setDraft({
+      ...next,
+      to: nextRecipient.address,
+      destinationTag: networkChanged ? (nextRecipient.destinationTag ?? null) : next.destinationTag,
+      note: networkChanged ? (nextRecipient.note ?? "") : next.note,
+    });
+  };
+
+  const close = async () => {
+    if (signed) {
+      const canceled = await onCancel(signed);
+      if (!canceled) return;
+      setSigned(null);
+    }
+    onClose();
+  };
+
+  const broadcast = async () => {
+    if (!signed) return;
+    const success = await onBroadcast(signed);
+    if (success) {
+      setSigned(null);
+      onClose();
+    }
+  };
+
+  return (
+    <WalletDialog
+      accessibilityLabel="Donate crypto"
+      maxWidth="520px"
+      onRequestClose={() => void close()}
+      width="100%"
+    >
+      <VStack flexGrow={1} gap={3} minHeight={0} width="100%">
+        <HStack alignItems="flex-start" flexShrink={0} gap={2} justifyContent="space-between">
+          <VStack gap={0.5}>
+            <HStack alignItems="center" gap={0.75}>
+              <Icon
+                aria-hidden="true"
+                name="heart"
+                size="xs"
+                style={{ color: "rgb(var(--pink60))" }}
+              />
+              <Text color="fgMuted" font="label2">
+                Support VaultForge
+              </Text>
+            </HStack>
+            <Text as="h2" font="title1">
+              Donate crypto
+            </Text>
+            <Text color="fgMuted" font="body">
+              Choose a network and asset.
+            </Text>
+          </VStack>
+          <IconButton
+            accessibilityLabel="Close donation dialog"
+            name="close"
+            onClick={() => void close()}
+            size="s"
+            transparent
+          />
+        </HStack>
+        <div className="dialog-scroll-wrap" ref={scrollWrapRef}>
+          <VStack className="dialog-scroll" data-vertical-scroll>
+            {signed ? (
+              <SignedTransactionView
+                busy={busy}
+                onBroadcast={broadcast}
+                onCancel={close}
+                signed={signed}
+                wallet={wallet}
+              />
+            ) : availableNetworks.length === 0 ? (
+              <Text color="fgMuted" font="body">
+                Enable a network to donate on-chain.
+              </Text>
+            ) : (
+              <VStack gap={2}>
+                {placeholder && (
+                  <Banner
+                    color="fgWarning"
+                    showDismiss={false}
+                    startIcon="warning"
+                    startIconColor="currentColor"
+                    variant="warning"
+                  >
+                    <Text color="currentColor" font="label2">
+                      Donation addresses are placeholders. Replace them in src/donations.ts before
+                      sending.
+                    </Text>
+                  </Banner>
+                )}
+                <SendForm
+                  busy={busy}
+                  disabled={placeholder}
+                  draft={draft}
+                  embedded
+                  enabledNetworkIds={networkIds}
+                  onDraftChange={updateDraft}
+                  onSign={async (nextDraft) => {
+                    const nextSigned = await onSign(nextDraft);
+                    if (nextSigned) setSigned(nextSigned);
+                  }}
+                  recipient={recipient?.address}
+                  toast={toast}
+                  wallet={wallet}
+                />
+              </VStack>
+            )}
+          </VStack>
+          <div
+            aria-label="Scroll donation dialog vertically"
+            aria-orientation="vertical"
+            aria-valuemax={0}
+            aria-valuemin={0}
+            aria-valuenow={0}
+            className="dialog-scrollbar"
+            data-vertical-scrollbar="dialog"
+            role="scrollbar"
+            tabIndex={0}
+          >
+            <div data-vertical-scrollbar-thumb />
+          </div>
+        </div>
+      </VStack>
+    </WalletDialog>
+  );
+}
+
 function SettingsView({
   busy,
   checkForUpdates,
   clearWallet,
   colorScheme,
   onDirtyChange,
+  onOpenDonation,
   onSave,
   portfolioRefresh,
   setColorScheme,
@@ -3632,6 +3909,7 @@ function SettingsView({
   clearWallet: () => void;
   colorScheme: ColorScheme;
   onDirtyChange: (dirty: boolean) => void;
+  onOpenDonation: () => void;
   onSave: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<WalletSession | null>;
@@ -3802,6 +4080,39 @@ function SettingsView({
           >
             Check for updates
           </ShortcutButton>
+        </HStack>
+      </Box>
+      <Box borderedTop paddingTop={3} width="100%">
+        <HStack
+          alignItems="center"
+          flexWrap="wrap"
+          gap={2}
+          justifyContent="space-between"
+          width="100%"
+        >
+          <VStack gap={0.5}>
+            <Text font="label1">Support VaultForge</Text>
+            <Text color="fgMuted" font="body">
+              Donate crypto on any enabled network.
+            </Text>
+          </VStack>
+          <Button
+            className="donation-button"
+            onClick={onOpenDonation}
+            size="s"
+            style={{
+              background: "rgb(var(--pink60))",
+              color: "rgb(var(--gray0))",
+              marginLeft: "auto",
+            }}
+            type="button"
+            variant="primary"
+          >
+            <HStack alignItems="center" gap={1} justifyContent="center">
+              <Icon aria-hidden="true" color="currentColor" name="heart" size="s" />
+              <span>Donate</span>
+            </HStack>
+          </Button>
         </HStack>
       </Box>
       <Box background="bgNegativeWash" borderRadius={300} padding={3}>

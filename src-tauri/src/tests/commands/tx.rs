@@ -1,7 +1,7 @@
 use super::{
     EvmNonceReservationGuard, ensure_native_balance_covers_debit,
-    ensure_token_balance_covers_amount, mark_send_cancelled, prepare_durable_send,
-    reconcile_send_status_with, required_native_debit, update_send_attempt,
+    ensure_token_balance_covers_amount, mark_send_cancelled, max_native_send_amount,
+    prepare_durable_send, reconcile_send_status_with, required_native_debit, update_send_attempt,
 };
 use crate::activity::{activity, hash_secret, random_hex};
 use crate::dto::{AssetIdentity, FiatCurrency, SignedTransaction, Wallet};
@@ -331,6 +331,18 @@ fn finalized_receipts_are_not_cleared_when_a_lookup_returns_none() {
         ))
         .unwrap();
     assert_eq!(result, Some(observation("confirmed")));
+}
+
+#[test]
+fn max_native_send_amount_reserves_fee_and_account_reserve() {
+    assert_eq!(max_native_send_amount(100_000, 0, 21_000).unwrap(), 79_000);
+    assert_eq!(
+        max_native_send_amount(5_000_000, 1_000_000, 12).unwrap(),
+        3_999_988
+    );
+    assert!(max_native_send_amount(21_000, 0, 21_000).is_err());
+    assert!(max_native_send_amount(1_000_012, 1_000_000, 12).is_err());
+    assert!(max_native_send_amount(100_000, 0, 0).is_err());
 }
 
 #[test]

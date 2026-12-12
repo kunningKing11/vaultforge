@@ -9,6 +9,7 @@ import {
   emptySendDraft,
   findAsset,
   isPendingTransactionActivity,
+  matchingAssetOnNetwork,
   receivePayload,
   sendAddressPlaceholder,
   sendDraftForNetwork,
@@ -205,6 +206,53 @@ describe("React wallet session model", () => {
     if (!xrpl) throw new Error("XRP Ledger network is missing");
 
     expect(receivePayload(wallet, xrpl)).toBe("rExample");
+  });
+
+  test("changing send network preserves the same registry asset when available", () => {
+    const ethUsdc: Asset = {
+      ...ethereumAsset,
+      network: "ethereum",
+      symbol: "USDC",
+      name: "USD Coin",
+      decimals: 6,
+      token_address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    };
+    const baseEth: Asset = { ...ethereumAsset, network: "base" };
+    const baseUsdc: Asset = {
+      ...ethUsdc,
+      network: "base",
+      token_address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    };
+    const solanaUsdc: Asset = {
+      ...ethUsdc,
+      network: "solana",
+      token_address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    };
+    const draft = {
+      ...emptySendDraft(),
+      network: "ethereum" as const,
+      symbol: "USDC",
+      token_address: ethUsdc.token_address,
+      to: "0xold",
+      amount: "10",
+    };
+
+    const nextBase = sendDraftForNetwork(draft, "base", [ethUsdc, baseEth, baseUsdc]);
+    expect(nextBase.network).toBe("base");
+    expect(nextBase.symbol).toBe("USDC");
+    expect(nextBase.token_address).toBe(baseUsdc.token_address);
+    expect(nextBase.to).toBe("");
+    expect(nextBase.amount).toBe("");
+
+    const nextSolana = sendDraftForNetwork(nextBase, "solana", [baseUsdc, solanaUsdc]);
+    expect(nextSolana.network).toBe("solana");
+    expect(nextSolana.token_address).toBe(solanaUsdc.token_address);
+
+    const unknownToken: Asset = {
+      ...ethUsdc,
+      token_address: "0x1234567890123456789012345678901234567890",
+    };
+    expect(matchingAssetOnNetwork(unknownToken, [baseEth, baseUsdc])).toBeUndefined();
   });
 
   test("changing send network selects its native asset and clears incompatible fields", () => {
