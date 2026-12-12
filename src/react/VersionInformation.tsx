@@ -1,7 +1,7 @@
-import { Button } from "@coinbase/cds-web/buttons";
+import { Button, IconButton } from "@coinbase/cds-web/buttons";
 import { Icon } from "@coinbase/cds-web/icons/Icon";
 import { HStack, VStack } from "@coinbase/cds-web/layout";
-import { Modal, ModalBody, ModalHeader, PopoverPanel } from "@coinbase/cds-web/overlays";
+import { Modal, PopoverPanel } from "@coinbase/cds-web/overlays";
 import { useToast } from "@coinbase/cds-web/overlays/useToast";
 import { Link, Text } from "@coinbase/cds-web/typography";
 import { isTauri } from "@tauri-apps/api/core";
@@ -11,6 +11,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { appVersion } from "../version";
+import { HorizontalScrollArea, ScrollArea } from "./ScrollArea";
 
 const repository = "kunningKing11/vaultforge";
 const githubRepository = `https://github.com/${repository}`;
@@ -169,54 +170,79 @@ function VersionDocument({ kind, onClose }: { kind: DocumentKind; onClose: () =>
       background="bgElevation2"
       borderRadius={400}
       color="fg"
+      focusTabIndexElements
       maxWidth="680px"
       onRequestClose={onClose}
+      padding={4}
+      styles={{ overlay: { position: "fixed" } }}
       visible
-      width="calc(100vw - 32px)"
+      width="100%"
     >
-      <ModalHeader closeAccessibilityLabel="Close" title={title} />
-      <ModalBody maxHeight="65dvh">
-        {state.status === "loading" && (
-          <Text color="fgMuted" font="body" role="status">
-            Loading from GitHub…
+      <VStack flexGrow={1} gap={3} minHeight={0} width="100%">
+        <HStack alignItems="center" flexShrink={0} gap={2} justifyContent="space-between">
+          <Text as="h2" font="title2">
+            {title}
           </Text>
-        )}
-        {state.status === "error" && (
-          <VStack alignItems="start" gap={2}>
-            <Text color="fgNegative" font="body" role="alert">
-              {state.message}
+          <IconButton
+            accessibilityLabel="Close"
+            name="close"
+            onClick={onClose}
+            size="s"
+            transparent
+          />
+        </HStack>
+        <ScrollArea
+          flex
+          label={`Scroll ${title} vertically`}
+          maxHeight="65dvh"
+          scrollbarPlacement="gutter"
+        >
+          {state.status === "loading" && (
+            <Text color="fgMuted" font="body" role="status">
+              Loading from GitHub…
             </Text>
-            <Button
-              onClick={() => {
-                setState({ status: "loading" });
-                setAttempt((previous) => previous + 1);
-              }}
-              size="s"
-              variant="secondary"
-            >
-              Try again
-            </Button>
-          </VStack>
-        )}
-        {state.status === "ready" && (
-          <article className="version-document">
-            <Markdown
-              components={markdownComponents}
-              disallowedElements={["img"]}
-              remarkPlugins={[remarkGfm]}
-              skipHtml
-              urlTransform={(url) => safeMarkdownUrl(url, browserUrl)}
-            >
-              {state.markdown}
-            </Markdown>
-          </article>
-        )}
-      </ModalBody>
+          )}
+          {state.status === "error" && (
+            <VStack alignItems="start" gap={2}>
+              <Text color="fgNegative" font="body" role="alert">
+                {state.message}
+              </Text>
+              <Button
+                onClick={() => {
+                  setState({ status: "loading" });
+                  setAttempt((previous) => previous + 1);
+                }}
+                size="s"
+                variant="secondary"
+              >
+                Try again
+              </Button>
+            </VStack>
+          )}
+          {state.status === "ready" && (
+            <article className="version-document">
+              <Markdown
+                components={markdownComponents}
+                disallowedElements={["img"]}
+                remarkPlugins={[remarkGfm]}
+                skipHtml
+                urlTransform={(url) => safeMarkdownUrl(url, browserUrl)}
+              >
+                {state.markdown}
+              </Markdown>
+            </article>
+          )}
+        </ScrollArea>
+      </VStack>
     </Modal>
   );
 }
 
-const markdownComponents: Components = { a: MarkdownLink, pre: MarkdownCodeBlock };
+const markdownComponents: Components = {
+  a: MarkdownLink,
+  pre: MarkdownCodeBlock,
+  table: MarkdownTable,
+};
 
 function safeMarkdownUrl(value: string, base?: string): string {
   try {
@@ -227,31 +253,45 @@ function safeMarkdownUrl(value: string, base?: string): string {
   }
 }
 
+function MarkdownTable({ children }: ComponentProps<"table">) {
+  return (
+    <HorizontalScrollArea label="Scroll table horizontally">
+      <table>{children}</table>
+    </HorizontalScrollArea>
+  );
+}
+
 function MarkdownCodeBlock({ children }: ComponentProps<"pre">) {
   if (
     !isValidElement<ComponentProps<"code">>(children) ||
     children.type !== "code" ||
     typeof children.props.children !== "string"
   ) {
-    return <pre>{children}</pre>;
+    return (
+      <HorizontalScrollArea label="Scroll code block horizontally">
+        <pre>{children}</pre>
+      </HorizontalScrollArea>
+    );
   }
 
   const parts = children.props.children.split(/(https:\/\/[^\s<>"'`()[\]{}]+)/gi);
   return (
-    <pre tabIndex={0}>
-      <code className={children.props.className}>
-        {parts.map((part, index) => {
-          if (index % 2 === 0) return part;
-          const address = part.replace(/[.,;:!?]+$/, "");
-          return (
-            <Fragment key={index}>
-              <MarkdownLink href={safeMarkdownUrl(address)}>{address}</MarkdownLink>
-              {part.slice(address.length)}
-            </Fragment>
-          );
-        })}
-      </code>
-    </pre>
+    <HorizontalScrollArea label="Scroll code block horizontally">
+      <pre tabIndex={0}>
+        <code className={children.props.className}>
+          {parts.map((part, index) => {
+            if (index % 2 === 0) return part;
+            const address = part.replace(/[.,;:!?]+$/, "");
+            return (
+              <Fragment key={index}>
+                <MarkdownLink href={safeMarkdownUrl(address)}>{address}</MarkdownLink>
+                {part.slice(address.length)}
+              </Fragment>
+            );
+          })}
+        </code>
+      </pre>
+    </HorizontalScrollArea>
   );
 }
 

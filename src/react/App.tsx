@@ -138,6 +138,7 @@ import {
 import { ProviderCredentials } from "./ProviderCredentials";
 import { RecipientField } from "./RecipientField";
 import { RelativeTime } from "./RelativeTime";
+import { HorizontalScrollArea, ScrollArea, Scrollbar } from "./ScrollArea";
 import { SelectionIcon } from "./SelectionIcon";
 import { solanaTokenSendDetails } from "./sendReview";
 import { ShortcutButton, ShortcutTooltip, useKeyboardShortcuts } from "./shortcuts";
@@ -1062,19 +1063,21 @@ function FirstRunDisclaimer({ onAccept }: { onAccept: () => void }) {
           Continue
         </ShortcutButton>
       </ContentCard>
-      <Modal
+      <WalletDialog
         accessibilityLabel="MIT License"
-        background="bgElevation2"
-        borderRadius={400}
         onRequestClose={() => setLicenseVisible(false)}
-        padding={4}
         visible={licenseVisible}
       >
-        <VStack gap={3}>
+        <VStack flexGrow={1} gap={3} minHeight={0} width="100%">
           <Text as="h2" font="title2">
             MIT License
           </Text>
-          <Box maxHeight="60dvh" overflow="auto">
+          <ScrollArea
+            flex
+            label="Scroll MIT License vertically"
+            maxHeight="60dvh"
+            scrollbarPlacement="gutter"
+          >
             <VStack gap={2}>
               {licenseText
                 .trim()
@@ -1085,7 +1088,7 @@ function FirstRunDisclaimer({ onAccept }: { onAccept: () => void }) {
                   </Text>
                 ))}
             </VStack>
-          </Box>
+          </ScrollArea>
           <ShortcutButton
             shortcut="B"
             shortcutLabel="Close license"
@@ -1096,7 +1099,7 @@ function FirstRunDisclaimer({ onAccept }: { onAccept: () => void }) {
             Close
           </ShortcutButton>
         </VStack>
-      </Modal>
+      </WalletDialog>
     </Box>
   );
 }
@@ -1523,6 +1526,7 @@ function WalletDialog({
       background="bgElevation2"
       borderRadius={400}
       padding={4}
+      focusTabIndexElements
       {...props}
       styles={{ ...styles, overlay: { position: "fixed", ...styles?.overlay } }}
       visible={visible}
@@ -1612,7 +1616,7 @@ function WalletShell({
 
   return (
     <div className={`shell${isSidebarCollapsed ? " shell-sidebar-collapsed" : ""}`}>
-      <aside className="sidebar">
+      <aside className="sidebar" data-scroll-container="">
         <Sidebar
           accessibilityLabel="Wallet sections"
           background="bgElevation1"
@@ -1620,6 +1624,8 @@ function WalletShell({
           borderRadius={400}
           className="sidebar-scroll"
           collapsed={isSidebarCollapsed}
+          data-vertical-scroll=""
+          id="wallet-sidebar-scroll"
           elevation={1}
           height="100%"
           justifyContent="start"
@@ -1662,6 +1668,13 @@ function WalletShell({
             </ShortcutTooltip>
           ))}
         </Sidebar>
+        <Scrollbar
+          className="vertical-scrollbar vertical-scrollbar-inset"
+          controls="wallet-sidebar-scroll"
+          label="Scroll sidebar vertically"
+          orientation="vertical"
+          target="sidebar"
+        />
       </aside>
       <nav aria-label="Wallet sections" className="mobile-nav">
         {NAV_ITEMS.map((item) => (
@@ -1697,7 +1710,7 @@ function WalletShell({
           state={state}
           wallet={wallet}
         />
-        <div className="main-scroll" data-main-scroll>
+        <div className="main-scroll" data-main-scroll id="wallet-main-scroll">
           <WalletView
             checkForUpdates={checkForUpdates}
             clearWallet={clearWallet}
@@ -1994,20 +2007,15 @@ function SidebarItemContent({
 }
 
 function PageScrollbar() {
+  const isMobile = useMediaQuery("(max-width: 767px)");
   return (
-    <div
-      aria-label="Scroll main content vertically"
-      aria-orientation="vertical"
-      aria-valuemax={0}
-      aria-valuemin={0}
-      aria-valuenow={0}
+    <Scrollbar
       className="main-scrollbar"
-      data-vertical-scrollbar="main"
-      role="scrollbar"
-      tabIndex={0}
-    >
-      <div data-vertical-scrollbar-thumb />
-    </div>
+      controls={isMobile ? "wallet-document-scroll" : "wallet-main-scroll"}
+      label="Scroll main content vertically"
+      orientation="vertical"
+      target="main"
+    />
   );
 }
 
@@ -2768,33 +2776,18 @@ function DashboardView({
           </Switch>
           <HiddenAssetsNote cutoff={wallet.hideBelowUsd} />
           {assets.length > 0 ? (
-            <>
-              <div className="asset-scroll" data-horizontal-scroll>
-                <HStack gap={2}>
-                  {assets.map((asset) => (
-                    <AssetCard
-                      gasWarnings={gasWarnings}
-                      group={asset}
-                      key={asset.id}
-                      wallet={wallet}
-                    />
-                  ))}
-                </HStack>
-              </div>
-              <div
-                aria-label="Scroll portfolio assets horizontally"
-                aria-orientation="horizontal"
-                aria-valuemax={0}
-                aria-valuemin={0}
-                aria-valuenow={0}
-                className="horizontal-scrollbar"
-                data-horizontal-scrollbar
-                role="scrollbar"
-                tabIndex={0}
-              >
-                <div data-horizontal-scrollbar-thumb />
-              </div>
-            </>
+            <HorizontalScrollArea label="Scroll portfolio assets horizontally" wheelScroll>
+              <HStack gap={2}>
+                {assets.map((asset) => (
+                  <AssetCard
+                    gasWarnings={gasWarnings}
+                    group={asset}
+                    key={asset.id}
+                    wallet={wallet}
+                  />
+                ))}
+              </HStack>
+            </HorizontalScrollArea>
           ) : (
             <EmptyState
               body="Unlock or refresh wallet to load provider balances."
@@ -3554,53 +3547,60 @@ function AssetsView({
           <PopoverPanel
             accessibilityLabel="Filter assets by chain"
             content={
-              <VStack maxHeight="400px" overflow="auto" padding={2}>
-                <ControlGroup<"all" | NetworkId, CheckboxProps<"all" | NetworkId>>
-                  ControlComponent={Checkbox}
-                  direction="vertical"
-                  gap={1}
-                  label="Filter assets by chain"
-                  onChange={(event) => {
-                    const { checked, value } = event.target;
-                    if (value === "all") {
-                      setSelectedChains([]);
+              <ScrollArea
+                label="Scroll chain filter vertically"
+                maxHeight="400px"
+                scrollbarPlacement="inset"
+              >
+                <VStack padding={2}>
+                  <ControlGroup<"all" | NetworkId, CheckboxProps<"all" | NetworkId>>
+                    ControlComponent={Checkbox}
+                    direction="vertical"
+                    gap={1}
+                    label="Filter assets by chain"
+                    onChange={(event) => {
+                      const { checked, value } = event.target;
+                      if (value === "all") {
+                        setSelectedChains([]);
+                        setCurrentPage(1);
+                        return;
+                      }
+                      const networkId = value as NetworkId;
+                      setSelectedChains((current) =>
+                        checked
+                          ? current.includes(networkId)
+                            ? current
+                            : [...current, networkId]
+                          : current.filter((id) => id !== networkId),
+                      );
                       setCurrentPage(1);
-                      return;
-                    }
-                    const networkId = value as NetworkId;
-                    setSelectedChains((current) =>
-                      checked
-                        ? current.includes(networkId)
-                          ? current
-                          : [...current, networkId]
-                        : current.filter((id) => id !== networkId),
-                    );
-                    setCurrentPage(1);
-                  }}
-                  options={[
-                    { value: "all", children: "All chains" },
-                    ...availableNetworks.map((network) => ({
-                      value: network.id,
-                      children: (
-                        <HStack alignItems="center" gap={1}>
-                          <img
-                            alt=""
-                            className="asset-chain-filter-icon"
-                            src={chainIconPath(network.id)}
-                          />
-                          <Text font="body">{network.name}</Text>
-                        </HStack>
-                      ),
-                    })),
-                  ]}
-                  role="group"
-                  value={selectedChains.length === 0 ? ["all"] : selectedChains}
-                />
-              </VStack>
+                    }}
+                    options={[
+                      { value: "all", children: "All chains" },
+                      ...availableNetworks.map((network) => ({
+                        value: network.id,
+                        children: (
+                          <HStack alignItems="center" gap={1}>
+                            <img
+                              alt=""
+                              className="asset-chain-filter-icon"
+                              src={chainIconPath(network.id)}
+                            />
+                            <Text font="body">{network.name}</Text>
+                          </HStack>
+                        ),
+                      })),
+                    ]}
+                    role="group"
+                    value={selectedChains.length === 0 ? ["all"] : selectedChains}
+                  />
+                </VStack>
+              </ScrollArea>
             }
             contentPosition={{ placement: "bottom-end" }}
             minPanelWidth="240px"
             maxPanelHeight="400px"
+            styles={{ content: { overflow: "hidden" } }}
           >
             <ShortcutButton
               shortcut="O"
@@ -3748,13 +3748,8 @@ function DonationDialog({
     return network ? donationDraftForNetwork(network, wallet.assets) : emptySendDraft();
   });
   const [signed, setSigned] = useState<SignedTransaction | null>(null);
-  const scrollWrapRef = useRef<HTMLDivElement>(null);
   const recipient = donationRecipientForNetwork(draft.network);
   const placeholder = recipient ? isDonationAddressPlaceholder(recipient.address) : false;
-
-  useLayoutEffect(() => {
-    syncVerticalScrollbar(scrollWrapRef.current ?? document);
-  });
 
   const updateDraft = (next: SendDraft) => {
     const nextRecipient = donationRecipientForNetwork(next.network);
@@ -3825,68 +3820,53 @@ function DonationDialog({
             transparent
           />
         </HStack>
-        <div className="dialog-scroll-wrap" ref={scrollWrapRef}>
-          <VStack className="dialog-scroll" data-vertical-scroll>
-            {signed ? (
-              <SignedTransactionView
+        <ScrollArea flex label="Scroll donation dialog vertically" scrollbarPlacement="gutter">
+          {signed ? (
+            <SignedTransactionView
+              busy={busy}
+              onBroadcast={broadcast}
+              onCancel={close}
+              signed={signed}
+              wallet={wallet}
+            />
+          ) : availableNetworks.length === 0 ? (
+            <Text color="fgMuted" font="body">
+              Enable a network to donate on-chain.
+            </Text>
+          ) : (
+            <VStack gap={2}>
+              {placeholder && (
+                <Banner
+                  color="fgWarning"
+                  showDismiss={false}
+                  startIcon="warning"
+                  startIconColor="currentColor"
+                  variant="warning"
+                >
+                  <Text color="currentColor" font="label2">
+                    Donation addresses are placeholders. Replace them in src/donations.ts before
+                    sending.
+                  </Text>
+                </Banner>
+              )}
+              <SendForm
                 busy={busy}
-                onBroadcast={broadcast}
-                onCancel={close}
-                signed={signed}
+                disabled={placeholder}
+                draft={draft}
+                embedded
+                enabledNetworkIds={networkIds}
+                onDraftChange={updateDraft}
+                onSign={async (nextDraft) => {
+                  const nextSigned = await onSign(nextDraft);
+                  if (nextSigned) setSigned(nextSigned);
+                }}
+                recipient={recipient?.address}
+                toast={toast}
                 wallet={wallet}
               />
-            ) : availableNetworks.length === 0 ? (
-              <Text color="fgMuted" font="body">
-                Enable a network to donate on-chain.
-              </Text>
-            ) : (
-              <VStack gap={2}>
-                {placeholder && (
-                  <Banner
-                    color="fgWarning"
-                    showDismiss={false}
-                    startIcon="warning"
-                    startIconColor="currentColor"
-                    variant="warning"
-                  >
-                    <Text color="currentColor" font="label2">
-                      Donation addresses are placeholders. Replace them in src/donations.ts before
-                      sending.
-                    </Text>
-                  </Banner>
-                )}
-                <SendForm
-                  busy={busy}
-                  disabled={placeholder}
-                  draft={draft}
-                  embedded
-                  enabledNetworkIds={networkIds}
-                  onDraftChange={updateDraft}
-                  onSign={async (nextDraft) => {
-                    const nextSigned = await onSign(nextDraft);
-                    if (nextSigned) setSigned(nextSigned);
-                  }}
-                  recipient={recipient?.address}
-                  toast={toast}
-                  wallet={wallet}
-                />
-              </VStack>
-            )}
-          </VStack>
-          <div
-            aria-label="Scroll donation dialog vertically"
-            aria-orientation="vertical"
-            aria-valuemax={0}
-            aria-valuemin={0}
-            aria-valuenow={0}
-            className="dialog-scrollbar"
-            data-vertical-scrollbar="dialog"
-            role="scrollbar"
-            tabIndex={0}
-          >
-            <div data-vertical-scrollbar-thumb />
-          </div>
-        </div>
+            </VStack>
+          )}
+        </ScrollArea>
       </VStack>
     </WalletDialog>
   );
@@ -4376,39 +4356,51 @@ function AssetCard({
       {grouped ? (
         <Tooltip
           content={
-            <VStack gap={1} style={{ maxHeight: "320px", overflowY: "auto", minWidth: "220px" }}>
-              {chains.map((chain) => (
-                <ContentCard key={chain.id} background="bgSecondary" borderRadius={200} padding={2}>
-                  <HStack alignItems="center" gap={2}>
-                    <VStack gap={0.25}>
-                      <HStack alignItems="center" gap={1}>
-                        <SelectionIcon src={chainIconPath(chain.asset.network)} />
-                        <Text font="label2">{networkDisplayName(chain.asset.network)}</Text>
-                      </HStack>
-                      {gasWarnings.has(chain.asset.network) && (
-                        <Text color="fgWarning" font="label2">
-                          {gasWarnings.get(chain.asset.network)}
+            <ScrollArea
+              label="Scroll asset chain breakdown vertically"
+              maxHeight="320px"
+              minWidth="220px"
+              scrollbarPlacement="inset"
+            >
+              <VStack gap={1}>
+                {chains.map((chain) => (
+                  <ContentCard
+                    key={chain.id}
+                    background="bgSecondary"
+                    borderRadius={200}
+                    padding={2}
+                  >
+                    <HStack alignItems="center" gap={2}>
+                      <VStack gap={0.25}>
+                        <HStack alignItems="center" gap={1}>
+                          <SelectionIcon src={chainIconPath(chain.asset.network)} />
+                          <Text font="label2">{networkDisplayName(chain.asset.network)}</Text>
+                        </HStack>
+                        {gasWarnings.has(chain.asset.network) && (
+                          <Text color="fgWarning" font="label2">
+                            {gasWarnings.get(chain.asset.network)}
+                          </Text>
+                        )}
+                        <Text font="body">
+                          <PortfolioAmount>
+                            {formatWei(chain.asset.balance, chain.asset.decimals)}
+                          </PortfolioAmount>{" "}
+                          {displayAssetSymbol(chain.asset, wallet)}
                         </Text>
-                      )}
-                      <Text font="body">
-                        <PortfolioAmount>
-                          {formatWei(chain.asset.balance, chain.asset.decimals)}
-                        </PortfolioAmount>{" "}
-                        {displayAssetSymbol(chain.asset, wallet)}
-                      </Text>
-                      <Text font="title3">
-                        <PortfolioAmount>
-                          {money(
-                            usdToFiat(chain.valueUsd, wallet.usdExchangeRate),
-                            wallet.fiatCurrency,
-                          )}
-                        </PortfolioAmount>
-                      </Text>
-                    </VStack>
-                  </HStack>
-                </ContentCard>
-              ))}
-            </VStack>
+                        <Text font="title3">
+                          <PortfolioAmount>
+                            {money(
+                              usdToFiat(chain.valueUsd, wallet.usdExchangeRate),
+                              wallet.fiatCurrency,
+                            )}
+                          </PortfolioAmount>
+                        </Text>
+                      </VStack>
+                    </HStack>
+                  </ContentCard>
+                ))}
+              </VStack>
+            </ScrollArea>
           }
         >
           {card}

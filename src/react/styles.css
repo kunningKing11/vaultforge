@@ -103,15 +103,25 @@ textarea {
 }
 
 .sidebar {
+  position: relative;
   height: calc(100vh - var(--space-6));
   height: calc(100dvh - var(--space-6));
   min-height: 0;
 }
 
 .sidebar-scroll {
-  overflow: hidden auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior-y: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.sidebar-scroll[data-vertical-scrollable] {
+  padding-inline-end: 16px;
 }
 
 .sidebar .cds-SidebarItem button,
@@ -208,15 +218,20 @@ textarea {
   background: rgb(var(--pink80)) !important;
 }
 
-.dialog-scroll-wrap {
+.scroll-area {
   position: relative;
   display: flex;
-  flex: 1 1 auto;
-  min-height: 0;
+  flex-direction: column;
   width: 100%;
+  min-width: 0;
+  min-height: 0;
 }
 
-.dialog-scroll {
+.scroll-area-flex {
+  flex: 1 1 auto;
+}
+
+.scroll-area-viewport {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
@@ -226,8 +241,37 @@ textarea {
   scrollbar-width: none;
 }
 
-.dialog-scroll::-webkit-scrollbar {
+.scroll-area-viewport::-webkit-scrollbar,
+.horizontal-scroll-viewport::-webkit-scrollbar,
+.custom-select-dropdown [data-vertical-scroll]::-webkit-scrollbar {
   display: none;
+}
+
+.scroll-area-inset > .scroll-area-viewport[data-vertical-scrollable],
+.custom-select-dropdown [data-vertical-scroll][data-vertical-scrollable] {
+  padding-inline-end: 16px;
+}
+
+.horizontal-scroll-area {
+  width: 100%;
+  min-width: 0;
+}
+
+.horizontal-scroll-viewport {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.custom-select-dropdown > div {
+  position: relative;
+}
+
+.custom-select-dropdown [data-vertical-scroll] {
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
 }
 
 .onboarding {
@@ -430,7 +474,7 @@ textarea {
 
 .horizontal-scrollbar,
 .main-scrollbar,
-.dialog-scrollbar {
+.vertical-scrollbar {
   position: relative;
   border-radius: var(--borderRadius-1000);
   background: var(--color-bgTertiary);
@@ -455,18 +499,28 @@ textarea {
   width: 8px;
 }
 
-.dialog-scrollbar {
+.vertical-scrollbar {
   position: absolute;
-  top: 0;
-  right: -20px;
-  bottom: 0;
+  z-index: 5;
   display: block;
   width: 8px;
 }
 
+.vertical-scrollbar-gutter {
+  top: 0;
+  right: -20px;
+  bottom: 0;
+}
+
+.vertical-scrollbar-inset {
+  top: 6px;
+  right: 4px;
+  bottom: 6px;
+}
+
 .horizontal-scrollbar > div,
 .main-scrollbar > div,
-.dialog-scrollbar > div {
+.vertical-scrollbar > div {
   position: absolute;
   top: 0;
   left: 0;
@@ -481,21 +535,21 @@ textarea {
 }
 
 .main-scrollbar > div,
-.dialog-scrollbar > div {
+.vertical-scrollbar > div {
   right: 0;
   height: 36px;
 }
 
 .horizontal-scrollbar:focus-visible,
 .main-scrollbar:focus-visible,
-.dialog-scrollbar:focus-visible {
+.vertical-scrollbar:focus-visible {
   outline: 2px solid var(--color-bgPrimary);
   outline-offset: 3px;
 }
 
 .horizontal-scrollbar[hidden],
 .main-scrollbar[hidden],
-.dialog-scrollbar[hidden] {
+.vertical-scrollbar[hidden] {
   display: none;
 }
 
@@ -587,7 +641,11 @@ textarea {
     justify-content: center;
   }
 
-  .main-scrollbar {
+  html[data-custom-scrollbars] {
+    scrollbar-width: none;
+  }
+
+  html[data-custom-scrollbars]::-webkit-scrollbar {
     display: none;
   }
 
@@ -763,8 +821,6 @@ textarea {
 }
 
 .version-document table {
-  display: block;
-  overflow-x: auto;
   border-collapse: collapse;
 }
 
@@ -786,7 +842,7 @@ textarea {
 }
 
 .version-document pre {
-  overflow: auto;
+  margin: 0;
   padding: var(--space-2);
   border-radius: var(--borderRadius-200);
   background: var(--color-bgSecondary);

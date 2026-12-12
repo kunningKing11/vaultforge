@@ -9,6 +9,7 @@ import { useId, useState } from "react";
 import { shortAddress } from "../format";
 import type { Contact, NetworkId } from "../types";
 import { contactAddressForNetwork, contactsForNetwork, looksLikeAddressPrefix } from "./contacts";
+import { ScrollArea } from "./ScrollArea";
 
 /**
  * Recipient input that offers matching contact names once the typed value can
@@ -94,42 +95,49 @@ export function RecipientField({
       />
       {showList && (
         <Box
-          aria-label="Matching contacts"
           background="bg"
           bordered
           borderRadius={400}
           elevation={2}
-          id={listId}
-          maxHeight={252}
-          overflow="auto"
+          overflow="hidden"
           position="absolute"
-          role="listbox"
           style={{ zIndex: 4 }}
           top="calc(100% + var(--space-0_5))"
           width="100%"
         >
-          {matches.length === 0 ? (
-            <DefaultSelectEmptyDropdownContents label="No contacts found." />
-          ) : (
-            matches.map((contact, index) => {
-              const address = contactAddressForNetwork(contact, network);
-              if (!address) return null;
-              return (
-                <DefaultSelectOption
-                  description={shortAddress(address)}
-                  id={`${listId}-${index}`}
-                  key={contact.id}
-                  label={contact.name}
-                  onClick={() => selectContact(contact)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  selected={index === activeIndex}
-                  tabIndex={-1}
-                  type="single"
-                  value={contact.id}
-                />
-              );
-            })
-          )}
+          <ScrollArea
+            label="Scroll matching contacts vertically"
+            maxHeight={252}
+            scrollbarPlacement="inset"
+            scrollProps={{
+              "aria-label": "Matching contacts",
+              id: listId,
+              role: "listbox",
+            }}
+          >
+            {matches.length === 0 ? (
+              <DefaultSelectEmptyDropdownContents label="No contacts found." />
+            ) : (
+              matches.map((contact, index) => {
+                const address = contactAddressForNetwork(contact, network);
+                if (!address) return null;
+                return (
+                  <DefaultSelectOption
+                    description={shortAddress(address)}
+                    id={`${listId}-${index}`}
+                    key={contact.id}
+                    label={contact.name}
+                    onClick={() => selectContact(contact)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    selected={index === activeIndex}
+                    tabIndex={-1}
+                    type="single"
+                    value={contact.id}
+                  />
+                );
+              })
+            )}
+          </ScrollArea>
         </Box>
       )}
     </Box>

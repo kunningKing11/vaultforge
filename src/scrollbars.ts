@@ -34,9 +34,26 @@ let horizontalDragState: HorizontalDragState | null = null;
 let horizontalContentDragState: HorizontalContentDragState | null = null;
 let verticalDragState: VerticalDragState | null = null;
 let resizeObserver: ResizeObserver | null = null;
+let observedMainScroll: HTMLElement | null = null;
+const observedOwner = new WeakMap<Element, HTMLElement>();
+const observedContent = new WeakMap<HTMLElement, Element>();
+
+function scrollContainerFor(element: HTMLElement): ParentNode | null {
+  return element.closest<HTMLElement>("[data-scroll-container]") ?? element.parentElement;
+}
+
+function findOwned(container: ParentNode | null, selector: string): HTMLElement | null {
+  if (!container) return null;
+  return (
+    Array.from(container.querySelectorAll<HTMLElement>(selector)).find(
+      (element) => scrollContainerFor(element) === container,
+    ) ?? null
+  );
+}
 
 function getHorizontalElements(scroll: HTMLElement): HorizontalScrollElements | null {
-  const scrollbar = scroll.parentElement?.querySelector<HTMLElement>("[data-horizontal-scrollbar]");
+  const container = scrollContainerFor(scroll);
+  const scrollbar = findOwned(container, "[data-horizontal-scrollbar]");
   const thumb = scrollbar?.querySelector<HTMLElement>("[data-horizontal-scrollbar-thumb]");
 
   return scrollbar && thumb ? { scroll, scrollbar, thumb } : null;
@@ -50,15 +67,48 @@ function maxScrollTop(scroll: HTMLElement): number {
   return Math.max(0, scroll.scrollHeight - scroll.clientHeight);
 }
 
+function observeScrollElement(scroll: HTMLElement): void {
+  if (!resizeObserver) return;
+  resizeObserver.observe(scroll);
+  const content = scroll.firstElementChild;
+  const previous = observedContent.get(scroll);
+  if (previous && previous !== content) {
+    resizeObserver.unobserve(previous);
+    observedOwner.delete(previous);
+    observedContent.delete(scroll);
+  }
+  if (content instanceof HTMLElement && content !== previous) {
+    observedContent.set(scroll, content);
+    observedOwner.set(content, scroll);
+    resizeObserver.observe(content);
+  }
+}
+
+/** Stop observing scroll areas when their owning React component unmounts. */
+export function unobserveScrollbars(scope: ParentNode): void {
+  if (!resizeObserver) return;
+  scope
+    .querySelectorAll<HTMLElement>("[data-vertical-scroll], [data-horizontal-scroll]")
+    .forEach((scroll) => {
+      resizeObserver?.unobserve(scroll);
+      const content = observedContent.get(scroll);
+      if (content) {
+        resizeObserver?.unobserve(content);
+        observedOwner.delete(content);
+        observedContent.delete(scroll);
+      }
+    });
+}
+
 function updateHorizontalScrollbar(scroll: HTMLElement): void {
   const elements = getHorizontalElements(scroll);
   if (!elements) return;
 
   const { scrollbar, thumb } = elements;
   const maxScroll = maxScrollLeft(scroll);
-  const trackWidth = scrollbar.clientWidth;
-
+  scroll.toggleAttribute("data-horizontal-scrollable", maxScroll > 0);
   scrollbar.hidden = maxScroll === 0;
+  const trackWidth = scrollbar.clientWidth;
   scrollbar.tabIndex = maxScroll === 0 ? -1 : 0;
   scrollbar.setAttribute("aria-valuemax", String(Math.round(maxScroll)));
   scrollbar.setAttribute("aria-valuenow", String(Math.round(scroll.scrollLeft)));
@@ -75,20 +125,23 @@ function updateHorizontalScrollbar(scroll: HTMLElement): void {
 }
 
 function getMainScroll(): HTMLElement | null {
+  if (window.matchMedia("(max-width: 767px)").matches) {
+    return document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null;
+  }
   return document.querySelector<HTMLElement>("[data-main-scroll]");
 }
 
 function getVerticalElements(scroll: HTMLElement): VerticalScrollElements | null {
   const scrollbar = scroll.matches("[data-main-scroll]")
     ? document.querySelector<HTMLElement>('[data-vertical-scrollbar="main"]')
-    : scroll.parentElement?.querySelector<HTMLElement>("[data-vertical-scrollbar]");
+    : findOwned(scrollContainerFor(scroll), "[data-vertical-scrollbar]");
   const thumb = scrollbar?.querySelector<HTMLElement>("[data-vertical-scrollbar-thumb]");
   return scrollbar && thumb ? { scroll, scrollbar, thumb } : null;
 }
 
 function getVerticalScrollForScrollbar(scrollbar: HTMLElement): HTMLElement | null {
   if (scrollbar.dataset.verticalScrollbar === "main") return getMainScroll();
-  return scrollbar.parentElement?.querySelector<HTMLElement>("[data-vertical-scroll]") ?? null;
+  return findOwned(scrollContainerFor(scrollbar), "[data-vertical-scroll]");
 }
 
 function updateVerticalScrollbarElements(
@@ -97,10 +150,11 @@ function updateVerticalScrollbarElements(
   thumb: HTMLElement,
 ): void {
   const maxScroll = scroll ? maxScrollTop(scroll) : 0;
-  const trackHeight = scrollbar.clientHeight;
   const scrollTop = scroll?.scrollTop ?? 0;
 
+  scroll?.toggleAttribute("data-vertical-scrollable", maxScroll > 0);
   scrollbar.hidden = maxScroll === 0;
+  const trackHeight = scrollbar.clientHeight;
   scrollbar.tabIndex = maxScroll === 0 ? -1 : 0;
   scrollbar.setAttribute("aria-valuemax", String(Math.round(maxScroll)));
   scrollbar.setAttribute("aria-valuenow", String(Math.round(scrollTop)));
@@ -157,52 +211,77 @@ function scrollVerticalToThumbPosition(
 
 function syncMainVerticalScrollbar(): void {
   const scroll = getMainScroll();
-  if (scroll) resizeObserver?.observe(scroll);
+  if (observedMainScroll && observedMainScroll !== scroll) {
+    resizeObserver?.unobserve(observedMainScroll);
+    const content = observedContent.get(observedMainScroll);
+    if (content) {
+      resizeObserver?.unobserve(content);
+      observedOwner.delete(content);
+      observedContent.delete(observedMainScroll);
+    }
+  }
+  observedMainScroll = scroll;
+  if (scroll && scroll !== document.scrollingElement) observeScrollElement(scroll);
+  // The document viewport stays fixed while its app content grows or shrinks.
+  const app = document.getElementById("app");
+  if (app) resizeObserver?.observe(app);
   updateMainVerticalScrollbar();
 }
 
 function syncVerticalScrollbars(scope: ParentNode = document): void {
-  syncMainVerticalScrollbar();
+  if (scope === document) syncMainVerticalScrollbar();
   scope.querySelectorAll<HTMLElement>("[data-vertical-scroll]").forEach((scroll) => {
     updateVerticalScrollbar(scroll);
-    resizeObserver?.observe(scroll);
+    observeScrollElement(scroll);
   });
 }
 
 function syncAllScrollbars(): void {
-  document
-    .querySelectorAll<HTMLElement>("[data-horizontal-scroll]")
-    .forEach(updateHorizontalScrollbar);
+  syncHorizontalScrollbars();
   syncVerticalScrollbars();
 }
 
-export function syncHorizontalScrollbars(scope: ParentNode = document): void {
-  scope.querySelectorAll<HTMLElement>("[data-horizontal-scroll]").forEach((scroll) => {
+export function syncHorizontalScrollbars(scope?: ParentNode): void {
+  if (typeof document === "undefined") return;
+  const target = scope ?? document;
+  target.querySelectorAll<HTMLElement>("[data-horizontal-scroll]").forEach((scroll) => {
     updateHorizontalScrollbar(scroll);
-    resizeObserver?.observe(scroll);
+    observeScrollElement(scroll);
   });
 }
 
-export function syncVerticalScrollbar(scope: ParentNode = document): void {
-  syncVerticalScrollbars(scope);
+export function syncVerticalScrollbar(scope?: ParentNode): void {
+  if (typeof document === "undefined") return;
+  syncVerticalScrollbars(scope ?? document);
+}
+
+function handleObservedResize(target: Element): void {
+  if (target.id === "app") updateMainVerticalScrollbar();
+  const scroll = observedOwner.get(target) ?? (target instanceof HTMLElement ? target : null);
+  if (!scroll) return;
+  if (scroll.matches("[data-horizontal-scroll]")) updateHorizontalScrollbar(scroll);
+  if (scroll.matches("[data-main-scroll]")) updateMainVerticalScrollbar();
+  if (scroll.matches("[data-vertical-scroll]")) updateVerticalScrollbar(scroll);
 }
 
 export function installScrollbarBehavior(): void {
-  if (resizeObserver) return;
+  if (resizeObserver || typeof document === "undefined" || typeof ResizeObserver === "undefined") {
+    return;
+  }
 
   resizeObserver = new ResizeObserver((entries) => {
-    entries.forEach((entry) => {
-      const scroll = entry.target as HTMLElement;
-      if (scroll.matches("[data-horizontal-scroll]")) updateHorizontalScrollbar(scroll);
-      if (scroll.matches("[data-main-scroll]")) updateMainVerticalScrollbar();
-      if (scroll.matches("[data-vertical-scroll]")) updateVerticalScrollbar(scroll);
-    });
+    entries.forEach((entry) => handleObservedResize(entry.target));
   });
+  document.documentElement.setAttribute("data-custom-scrollbars", "");
 
   document.addEventListener(
     "scroll",
     (event) => {
       const scroll = event.target;
+      if (scroll === document) {
+        updateMainVerticalScrollbar();
+        return;
+      }
       if (!(scroll instanceof HTMLElement)) return;
       if (scroll.matches("[data-horizontal-scroll]")) updateHorizontalScrollbar(scroll);
       if (scroll.matches("[data-main-scroll]")) updateMainVerticalScrollbar();
@@ -216,7 +295,7 @@ export function installScrollbarBehavior(): void {
     (event) => {
       const target = event.target as HTMLElement;
       const horizontalScroll = target.closest<HTMLElement>("[data-horizontal-scroll]");
-      if (!horizontalScroll) return;
+      if (!horizontalScroll || !horizontalScroll.hasAttribute("data-horizontal-wheel")) return;
 
       const maxScroll = maxScrollLeft(horizontalScroll);
       if (maxScroll === 0) return;
@@ -258,9 +337,7 @@ export function installScrollbarBehavior(): void {
 
     const scrollbar = target.closest<HTMLElement>("[data-horizontal-scrollbar]");
     if (scrollbar && !scrollbar.hidden) {
-      const scroll = scrollbar.parentElement?.querySelector<HTMLElement>(
-        "[data-horizontal-scroll]",
-      );
+      const scroll = findOwned(scrollContainerFor(scrollbar), "[data-horizontal-scroll]");
       const thumb = scrollbar.querySelector<HTMLElement>("[data-horizontal-scrollbar-thumb]");
       if (!scroll || !thumb) return;
 
@@ -282,8 +359,10 @@ export function installScrollbarBehavior(): void {
     const horizontalScroll = target.closest<HTMLElement>("[data-horizontal-scroll]");
     if (
       !horizontalScroll ||
+      !horizontalScroll.hasAttribute("data-horizontal-wheel") ||
       event.pointerType !== "mouse" ||
       event.button !== 0 ||
+      !!target.closest("a, button, input, textarea, select, [contenteditable=true]") ||
       maxScrollLeft(horizontalScroll) === 0
     )
       return;
@@ -358,7 +437,7 @@ export function installScrollbarBehavior(): void {
     const scrollbar = target.closest<HTMLElement>("[data-horizontal-scrollbar]");
     if (!scrollbar || scrollbar.hidden) return;
 
-    const scroll = scrollbar.parentElement?.querySelector<HTMLElement>("[data-horizontal-scroll]");
+    const scroll = findOwned(scrollContainerFor(scrollbar), "[data-horizontal-scroll]");
     if (!scroll) return;
 
     const increment = Math.max(40, scroll.clientWidth * 0.1);
