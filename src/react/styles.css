@@ -102,10 +102,6 @@ textarea {
   justify-content: center;
 }
 
-.shell-sidebar-collapsed .sidebar .icon {
-  margin: 0 auto;
-}
-
 .sidebar {
   height: calc(100vh - var(--space-6));
   height: calc(100dvh - var(--space-6));
@@ -128,7 +124,7 @@ textarea {
 }
 
 .sidebar-item-content > :not(.nav-selection-indicator),
-.mobile-nav-button .icon {
+.mobile-nav-button .cds-Icon {
   position: relative;
   z-index: 2;
 }
@@ -244,30 +240,6 @@ textarea {
 .native-textarea:focus-visible {
   outline: 2px solid var(--color-bgPrimary);
   outline-offset: 2px;
-}
-
-.icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-}
-
-.icon svg {
-  display: block;
-  width: 20px;
-  height: 20px;
-}
-
-.icon-s svg {
-  width: 16px;
-  height: 16px;
-}
-
-.icon-l svg {
-  width: 32px;
-  height: 32px;
 }
 
 .icon-button {

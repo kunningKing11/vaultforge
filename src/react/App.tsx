@@ -12,7 +12,7 @@ import {
   TextInput,
 } from "@coinbase/cds-web/controls";
 import { useMediaQuery } from "@coinbase/cds-web/hooks/useMediaQuery";
-import { Icon, type IconProps } from "@coinbase/cds-web/icons/Icon";
+import { Icon as CdsIcon, type IconProps } from "@coinbase/cds-web/icons/Icon";
 import { Box, Grid, HStack, VStack } from "@coinbase/cds-web/layout";
 import { Sidebar, SidebarItem } from "@coinbase/cds-web/navigation";
 import { Modal, PopoverPanel, PortalProvider, Tooltip } from "@coinbase/cds-web/overlays";
@@ -45,22 +45,6 @@ import {
 import licenseText from "../../LICENSE" with { type: "text" };
 import appLogoUrl from "../../src-tauri/icons/icon.svg";
 import { assetIconPath, chainIconPath, UNKNOWN_ASSET_ICON } from "../assetIcons";
-import activityIcon from "../assets/icons/activity.svg" with { type: "text" };
-import assetsIcon from "../assets/icons/assets.svg" with { type: "text" };
-import contactsIcon from "../assets/icons/contacts.svg" with { type: "text" };
-import copyIcon from "../assets/icons/copy.svg" with { type: "text" };
-import dashboardIcon from "../assets/icons/dashboard.svg" with { type: "text" };
-import downloadIcon from "../assets/icons/download.svg" with { type: "text" };
-import lockIcon from "../assets/icons/lock.svg" with { type: "text" };
-import darkModeIcon from "../assets/icons/material-symbols/dark_mode.svg" with { type: "text" };
-import lightModeIcon from "../assets/icons/material-symbols/light_mode.svg" with { type: "text" };
-import receiveIcon from "../assets/icons/receive.svg" with { type: "text" };
-import refreshIcon from "../assets/icons/refresh.svg" with { type: "text" };
-import sendUpIcon from "../assets/icons/send-up.svg" with { type: "text" };
-import sendIcon from "../assets/icons/send.svg" with { type: "text" };
-import settingsIcon from "../assets/icons/settings.svg" with { type: "text" };
-import swapIcon from "../assets/icons/swap.svg" with { type: "text" };
-import walletIcon from "../assets/icons/wallet.svg" with { type: "text" };
 import { fiatCurrencies } from "../currencies";
 import {
   cryptoDisplaySymbol,
@@ -112,6 +96,7 @@ import { CdsSelect } from "./CdsSelect";
 import { ContactsView } from "./ContactsView";
 import { acceptDisclaimer, hasAcceptedDisclaimer } from "./disclaimer";
 import { ExplorerLink } from "./ExplorerLink";
+import { Icon } from "./Icon";
 import { lowGasWarnings } from "./lowGas";
 import {
   addressForNetwork,
@@ -173,17 +158,17 @@ const QR_RESILIENCE_OPTIONS: ReadonlyArray<{ value: QrResilience; label: string 
 const NAV_ITEMS: ReadonlyArray<{
   view: View;
   label: string;
-  icon: string;
+  icon: IconProps["name"];
   shortcut: string;
 }> = [
-  { view: "dashboard", label: "Dashboard", icon: dashboardIcon, shortcut: "D" },
-  { view: "send", label: "Send", icon: sendUpIcon, shortcut: "S" },
-  { view: "receive", label: "Receive", icon: receiveIcon, shortcut: "R" },
-  { view: "swap", label: "Swap", icon: swapIcon, shortcut: "W" },
-  { view: "contacts", label: "Contacts", icon: contactsIcon, shortcut: "C" },
-  { view: "assets", label: "Assets", icon: assetsIcon, shortcut: "A" },
-  { view: "activity", label: "Activity", icon: activityIcon, shortcut: "H" },
-  { view: "settings", label: "Settings", icon: settingsIcon, shortcut: "T" },
+  { view: "dashboard", label: "Dashboard", icon: "home", shortcut: "D" },
+  { view: "send", label: "Send", icon: "arrowUp", shortcut: "S" },
+  { view: "receive", label: "Receive", icon: "arrowDown", shortcut: "R" },
+  { view: "swap", label: "Swap", icon: "sendReceive", shortcut: "W" },
+  { view: "contacts", label: "Contacts", icon: "peopleGroup", shortcut: "C" },
+  { view: "assets", label: "Assets", icon: "portfolio", shortcut: "A" },
+  { view: "activity", label: "Activity", icon: "activity", shortcut: "H" },
+  { view: "settings", label: "Settings", icon: "settings", shortcut: "T" },
 ];
 
 type ToastTone = "error" | "info" | "success" | "warning";
@@ -1362,7 +1347,7 @@ function LockedView({
         width="100%"
       >
         <VStack alignItems="center" color="fgMuted" gap={1}>
-          <LegacyIcon size="l" svg={lockIcon} />
+          <Icon aria-hidden="true" color="fg" name="lock" size="l" />
           <Text color="currentColor" font="label2">
             Wallet locked
           </Text>
@@ -1495,7 +1480,7 @@ function WalletShell({
           justifyContent="start"
           logo={(collapsed) => (
             <HStack alignItems="center" gap={2} justifyContent={collapsed ? "center" : undefined}>
-              <LegacyIcon size="l" svg={walletIcon} />
+              <Icon aria-hidden="true" color="fg" name="wallet" size="l" />
               {!collapsed && <Text font="title3">{wallet.name}</Text>}
             </HStack>
           )}
@@ -1524,8 +1509,8 @@ function WalletShell({
               <SidebarItem
                 accessibilityLabel={item.label}
                 active={state.navigation.currentView === item.view}
-                Component={LegacySidebarItemContent}
-                icon="home"
+                Component={SidebarItemContent}
+                icon={item.icon}
                 onClick={() => requestView(item.view)}
                 title={item.label}
               />
@@ -1549,7 +1534,7 @@ function WalletShell({
                 {state.navigation.currentView === item.view && (
                   <NavSelectionIndicator surface="mobile" />
                 )}
-                <LegacyIcon svg={item.icon} />
+                <Icon aria-hidden="true" color="currentColor" name={item.icon} />
               </>
             }
             variant={state.navigation.currentView === item.view ? "primary" : "secondary"}
@@ -1796,16 +1781,6 @@ function SplashScreen() {
   );
 }
 
-function LegacyIcon({ size = "m", svg }: { size?: "s" | "m" | "l"; svg: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`icon icon-${size}`}
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
-  );
-}
-
 const MotionSpan = m<ComponentPropsWithoutRef<"span">>("span");
 
 function NavSelectionIndicator({ surface }: { surface: "sidebar" | "mobile" }) {
@@ -1821,20 +1796,19 @@ function NavSelectionIndicator({ surface }: { surface: "sidebar" | "mobile" }) {
   );
 }
 
-function LegacySidebarItemContent({
+function SidebarItemContent({
   active,
   color,
+  icon,
   isCollapsed,
   title,
 }: {
   active?: boolean;
   color: ThemeVars.Color;
+  icon: IconProps["name"];
   isCollapsed?: boolean;
   title: string;
 }) {
-  const item = NAV_ITEMS.find((candidate) => candidate.label === title);
-  if (!item) return null;
-
   return (
     <HStack
       alignItems="center"
@@ -1848,7 +1822,7 @@ function LegacySidebarItemContent({
       paddingY={isCollapsed ? 0 : 2}
     >
       {active && <NavSelectionIndicator surface="sidebar" />}
-      <LegacyIcon svg={item.icon} />
+      <Icon aria-hidden="true" color={color} name={icon} />
       {!isCollapsed && (
         <Text color={color} font="headline">
           {title}
@@ -2331,13 +2305,13 @@ function ColorSchemeToggle({
 }) {
   return (
     <HStack alignItems="center" color="fg" gap={0.5}>
-      <LegacyIcon size="s" svg={lightModeIcon} />
+      <Icon aria-hidden="true" color="currentColor" name="sun" size="s" />
       <Switch
         aria-label="Dark mode"
         checked={colorScheme === "dark"}
         onChange={(event) => setColorScheme(event.target.checked ? "dark" : "light")}
       />
-      <LegacyIcon size="s" svg={darkModeIcon} />
+      <Icon aria-hidden="true" color="currentColor" name="moon" size="s" />
     </HStack>
   );
 }
@@ -2398,13 +2372,17 @@ function TopBar({
             onClick={onRefresh}
             padding={isCompact ? 0 : undefined}
             size="s"
-            start={isCompact ? undefined : <LegacyIcon size="s" svg={refreshIcon} />}
+            start={
+              isCompact ? undefined : (
+                <Icon aria-hidden="true" color="currentColor" name="refresh" size="s" />
+              )
+            }
             variant="secondary"
             width={isCompact ? "40px" : undefined}
           >
             {isCompact ? (
               <Box as="span" alignItems="center" display="flex" justifyContent="center">
-                <LegacyIcon size="s" svg={refreshIcon} />
+                <Icon aria-hidden="true" color="currentColor" name="refresh" size="s" />
               </Box>
             ) : (
               "Refresh"
@@ -2419,13 +2397,17 @@ function TopBar({
             onClick={onLock}
             padding={isCompact ? 0 : undefined}
             size="s"
-            start={isCompact ? undefined : <LegacyIcon size="s" svg={lockIcon} />}
+            start={
+              isCompact ? undefined : (
+                <Icon aria-hidden="true" color="currentColor" name="lock" size="s" />
+              )
+            }
             variant="secondary"
             width={isCompact ? "40px" : undefined}
           >
             {isCompact ? (
               <Box as="span" alignItems="center" display="flex" justifyContent="center">
-                <LegacyIcon size="s" svg={lockIcon} />
+                <Icon aria-hidden="true" color="currentColor" name="lock" size="s" />
               </Box>
             ) : (
               "Lock"
@@ -2437,7 +2419,7 @@ function TopBar({
             accessibilityLabel="Send funds"
             onClick={() => selectView("send")}
             size="s"
-            start={<LegacyIcon size="s" svg={sendIcon} />}
+            start={<Icon aria-hidden="true" color="currentColor" name="paperAirplane" size="s" />}
           >
             <span className="topbar-send-label">Send funds</span>
             <span className="topbar-send-label-short">Send</span>
@@ -2501,7 +2483,7 @@ function AddressList({
               size="s"
               variant="secondary"
             >
-              <LegacyIcon size="s" svg={copyIcon} />
+              <Icon aria-hidden="true" color="currentColor" name="copy" size="s" />
             </Button>
           </HStack>
         ))}
@@ -3275,7 +3257,7 @@ function ReceiveView({
             disabled={!qrSvg}
             onClick={() => qrSvg && void copyText(qrSvg, "QR SVG copied.")}
             size="s"
-            start={<LegacyIcon size="s" svg={copyIcon} />}
+            start={<Icon aria-hidden="true" color="currentColor" name="copy" size="s" />}
             variant="secondary"
           >
             Copy SVG
@@ -3286,7 +3268,7 @@ function ReceiveView({
             disabled={!qrSvg}
             onClick={download}
             size="s"
-            start={<LegacyIcon size="s" svg={downloadIcon} />}
+            start={<Icon aria-hidden="true" color="currentColor" name="download" size="s" />}
             variant="secondary"
           >
             Download SVG
@@ -4029,9 +4011,9 @@ function ActivityRow({
       media={
         <Box background="bgSecondary" borderRadius={200} color="fg" padding={1}>
           {walletActivityKinds.has(item.kind) ? (
-            <LegacyIcon svg={walletIcon} />
+            <Icon aria-hidden="true" color="fg" name="wallet" />
           ) : (
-            <Icon
+            <CdsIcon
               active={active}
               aria-hidden="true"
               color="currentColor"
@@ -4171,7 +4153,7 @@ function Detail({
             size="s"
             variant="secondary"
           >
-            <LegacyIcon size="s" svg={copyIcon} />
+            <Icon aria-hidden="true" color="currentColor" name="copy" size="s" />
           </Button>
         )}
       </HStack>
