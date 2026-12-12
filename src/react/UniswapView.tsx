@@ -22,6 +22,7 @@ import { AnimatedNumber } from "./AnimatedNumber";
 import { CdsSelect } from "./CdsSelect";
 import { ExplorerLink } from "./ExplorerLink";
 import { assetKey, sortAssetsForSelection, sortNetworksForSelection } from "./model";
+import { PortfolioAmount } from "./PortfolioPrivacy";
 import { ShortcutButton } from "./shortcuts";
 import { slippageBasisPoints } from "./slippage";
 import { SlippagePicker } from "./SlippagePicker";
@@ -381,8 +382,9 @@ export function UniswapView({
             />
             {from && (
               <Text color="fgMuted" font="caption" textTransform="none">
-                Cached balance: {formatWei(from.balance, from.decimals)} {from.symbol}. Live funds
-                are checked before signing.
+                Cached balance:{" "}
+                <PortfolioAmount>{formatWei(from.balance, from.decimals)}</PortfolioAmount>{" "}
+                {from.symbol}. Live funds are checked before signing.
               </Text>
             )}
             <CdsSelect

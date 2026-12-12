@@ -1,6 +1,6 @@
 import type { ThemeVars } from "@coinbase/cds-common/core/theme";
 import { Banner } from "@coinbase/cds-web/banner";
-import { Button } from "@coinbase/cds-web/buttons";
+import { Button, IconButton } from "@coinbase/cds-web/buttons";
 import { ContentCard } from "@coinbase/cds-web/cards/ContentCard";
 import { ListCell } from "@coinbase/cds-web/cells/ListCell";
 import {
@@ -122,6 +122,12 @@ import {
 } from "./model";
 import { PasswordInput } from "./PasswordInput";
 import { PortfolioAllocation } from "./PortfolioAllocation";
+import {
+  hiddenAmount,
+  PortfolioAmount,
+  PortfolioPrivacyProvider,
+  usePortfolioPrivacy,
+} from "./PortfolioPrivacy";
 import { ProviderCredentials } from "./ProviderCredentials";
 import { RecipientField } from "./RecipientField";
 import { RelativeTime } from "./RelativeTime";
@@ -189,7 +195,9 @@ export function VaultForgeApp() {
       >
         <ComponentConfigProvider value={walletComponentConfig}>
           <PortalProvider>
-            <WalletApplication colorScheme={colorScheme} setColorScheme={setColorScheme} />
+            <PortfolioPrivacyProvider>
+              <WalletApplication colorScheme={colorScheme} setColorScheme={setColorScheme} />
+            </PortfolioPrivacyProvider>
           </PortalProvider>
         </ComponentConfigProvider>
       </ThemeProvider>
@@ -2331,6 +2339,8 @@ function TopBar({
   state: AppState;
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
+  const { hidden, toggle } = usePortfolioPrivacy();
+  const privacyLabel = hidden ? "Show portfolio amounts" : "Hide portfolio amounts";
   const isCompact = useMediaQuery("(max-width: 640px)");
   const status = isOffline
     ? "No internet connection. Balances may be out of sync."
@@ -2362,6 +2372,17 @@ function TopBar({
           )}
         </VStack>
         <HStack className="topbar-actions" flexWrap="wrap" gap={1}>
+          <Tooltip content={privacyLabel}>
+            <IconButton
+              accessibilityLabel={privacyLabel}
+              height="40px"
+              minWidth="40px"
+              name={hidden ? "invisible" : "visible"}
+              onClick={toggle}
+              size="s"
+              variant={hidden ? "primary" : "secondary"}
+            />
+          </Tooltip>
           <ShortcutButton
             shortcut="F"
             shortcutLabel="Refresh portfolio"
@@ -2525,6 +2546,7 @@ function DashboardView({
   portfolio: AppState["portfolio"];
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
+  const { hidden } = usePortfolioPrivacy();
   const assets = assetGroups(wallet.assets, collapse, wallet.hideBelowUsd);
   const gasWarnings = lowGasWarnings(wallet.assets);
   const totalUsd = assets.reduce((sum, group) => sum + group.valueUsd, 0);
@@ -2555,24 +2577,37 @@ function DashboardView({
               <Text color="fgMuted" font="label2">
                 Total value
               </Text>
-              <AnimatedNumber
-                font="title1"
-                format={moneyFormatOptions(wallet.fiatCurrency)}
-                key={wallet.fiatCurrency}
-                value={usdToFiat(totalUsd, wallet.usdExchangeRate)}
-              />
-              <AnimatedNumber
-                color={change >= 0 ? "fgPositive" : "fgNegative"}
-                font="label1"
-                format={{
-                  style: "percent",
-                  signDisplay: "always",
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                }}
-                suffix=" 24h"
-                value={change / 100}
-              />
+              {hidden ? (
+                <>
+                  <Text font="title1">
+                    <PortfolioAmount />
+                  </Text>
+                  <Text color="fgMuted" font="label1">
+                    <PortfolioAmount /> 24h
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <AnimatedNumber
+                    font="title1"
+                    format={moneyFormatOptions(wallet.fiatCurrency)}
+                    key={wallet.fiatCurrency}
+                    value={usdToFiat(totalUsd, wallet.usdExchangeRate)}
+                  />
+                  <AnimatedNumber
+                    color={change >= 0 ? "fgPositive" : "fgNegative"}
+                    font="label1"
+                    format={{
+                      style: "percent",
+                      signDisplay: "always",
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    }}
+                    suffix=" 24h"
+                    value={change / 100}
+                  />
+                </>
+              )}
             </VStack>
           </HStack>
           <Switch checked={collapse} onChange={(event) => onCollapse(event.target.checked)}>
@@ -3033,6 +3068,7 @@ function SignedTransactionView({
   signed: SignedTransaction;
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
+  const { hidden } = usePortfolioPrivacy();
   const feeDecimals = networkById(signed.network)?.nativeAsset.decimals ?? signed.decimals;
   const feeAsset = wallet.assets.find(
     (asset) => asset.network === signed.network && asset.token_address === null,
@@ -3102,7 +3138,7 @@ function SignedTransactionView({
         />
         <Detail
           label="Post-send balance"
-          value={`${formatWei(signed.postBalance, signed.decimals, signed.solanaTokenSend ? signed.decimals : 6)} ${displaySymbolForSigned(signed, wallet)}`}
+          value={`${hidden ? hiddenAmount : formatWei(signed.postBalance, signed.decimals, signed.solanaTokenSend ? signed.decimals : 6)} ${displaySymbolForSigned(signed, wallet)}`}
         />
         <Detail
           label="Estimated value"
@@ -3823,6 +3859,7 @@ function AssetCard({
   group: AssetGroup;
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
+  const { hidden } = usePortfolioPrivacy();
   const asset = group.asset;
   const chains = assetGroupChains(group);
   const grouped = chains.length > 1;
@@ -3873,12 +3910,14 @@ function AssetCard({
         </HStack>
         <HStack alignItems="center" gap={1} flexShrink={0}>
           <Text
-            color={asset.change_24h >= 0 ? "fgPositive" : "fgNegative"}
+            color={hidden ? "fgMuted" : asset.change_24h >= 0 ? "fgPositive" : "fgNegative"}
             font="label2"
             style={{ flexShrink: 0, whiteSpace: "nowrap" }}
           >
-            {asset.change_24h >= 0 ? "+" : ""}
-            {asset.change_24h.toFixed(2)}%
+            <PortfolioAmount>
+              {asset.change_24h >= 0 ? "+" : ""}
+              {asset.change_24h.toFixed(2)}%
+            </PortfolioAmount>
           </Text>
           {gasWarning && (
             <Icon accessibilityLabel={gasWarning} color="fgWarning" name="warning" size="s" />
@@ -3892,10 +3931,13 @@ function AssetCard({
           : networkDisplayName(asset.network)}
       </Text>
       <Text font="title2">
-        {money(usdToFiat(valueUsd, wallet.usdExchangeRate), wallet.fiatCurrency)}
+        <PortfolioAmount>
+          {money(usdToFiat(valueUsd, wallet.usdExchangeRate), wallet.fiatCurrency)}
+        </PortfolioAmount>
       </Text>
       <Text color="fgMuted" font="body">
-        {formatWei(asset.balance, asset.decimals)} {displayAssetSymbol(asset, wallet)}
+        <PortfolioAmount>{formatWei(asset.balance, asset.decimals)}</PortfolioAmount>{" "}
+        {displayAssetSymbol(asset, wallet)}
       </Text>
       <VStack gap={0.5}>
         <HStack justifyContent="space-between">
@@ -3903,16 +3945,18 @@ function AssetCard({
             Allocation
           </Text>
           <Text color="fgMuted" font="label2">
-            {allocation.toFixed(1)}%
+            <PortfolioAmount>{allocation.toFixed(1)}%</PortfolioAmount>
           </Text>
         </HStack>
         <Box background="bgTertiary" borderRadius={400} height="8px" overflow="hidden">
-          <Box
-            background="bgPrimary"
-            borderRadius={400}
-            height="100%"
-            style={{ width: `${Math.max(2, allocation).toFixed(1)}%` }}
-          />
+          {!hidden && (
+            <Box
+              background="bgPrimary"
+              borderRadius={400}
+              height="100%"
+              style={{ width: `${Math.max(2, allocation).toFixed(1)}%` }}
+            />
+          )}
         </Box>
       </VStack>
     </ContentCard>
@@ -3937,14 +3981,18 @@ function AssetCard({
                         </Text>
                       )}
                       <Text font="body">
-                        {formatWei(chain.asset.balance, chain.asset.decimals)}{" "}
+                        <PortfolioAmount>
+                          {formatWei(chain.asset.balance, chain.asset.decimals)}
+                        </PortfolioAmount>{" "}
                         {displayAssetSymbol(chain.asset, wallet)}
                       </Text>
                       <Text font="title3">
-                        {money(
-                          usdToFiat(chain.valueUsd, wallet.usdExchangeRate),
-                          wallet.fiatCurrency,
-                        )}
+                        <PortfolioAmount>
+                          {money(
+                            usdToFiat(chain.valueUsd, wallet.usdExchangeRate),
+                            wallet.fiatCurrency,
+                          )}
+                        </PortfolioAmount>
                       </Text>
                     </VStack>
                   </HStack>

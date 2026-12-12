@@ -27,6 +27,7 @@ import { bridgeSelection } from "./bridgeSelection";
 import { CdsSelect } from "./CdsSelect";
 import { ExplorerLink } from "./ExplorerLink";
 import { assetKey } from "./model";
+import { PortfolioAmount } from "./PortfolioPrivacy";
 import { ShortcutButton } from "./shortcuts";
 
 export type CctpRunner = <T>(
@@ -543,7 +544,11 @@ export function BridgeView({
             />
             {sourceBalance && (
               <Text color="fgMuted" font="caption" textTransform="none">
-                Cached balance: {formatWei(sourceBalance.balance, sourceBalance.decimals)} USDC.
+                Cached balance:{" "}
+                <PortfolioAmount>
+                  {formatWei(sourceBalance.balance, sourceBalance.decimals)}
+                </PortfolioAmount>{" "}
+                USDC.
               </Text>
             )}
             <CdsSelect

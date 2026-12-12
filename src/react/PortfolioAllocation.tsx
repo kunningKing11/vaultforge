@@ -9,6 +9,7 @@ import { cryptoDisplaySymbol, money, usdToFiat } from "../format";
 import { networkDisplayName } from "../networks";
 import type { FiatCurrency } from "../types";
 import type { AssetGroup } from "./assetGroups";
+import { PortfolioAmount, usePortfolioPrivacy } from "./PortfolioPrivacy";
 
 const sliceColors = [
   "var(--color-accentBoldBlue)",
@@ -51,6 +52,7 @@ export function PortfolioAllocation({
   usdExchangeRate: number;
   useCryptoSymbols: boolean;
 }) {
+  const { hidden } = usePortfolioPrivacy();
   const priced = groups.filter(({ valueUsd }) => Number.isFinite(valueUsd) && valueUsd > 0);
   const total = priced.reduce((sum, { valueUsd }) => sum + valueUsd, 0);
   const significantCount = priced.filter(
@@ -99,10 +101,11 @@ export function PortfolioAllocation({
         <HStack alignItems="center" flexWrap="wrap" gap={3}>
           <Box
             aria-hidden="true"
+            background="bgTertiary"
             borderRadius={1000}
             flexShrink={0}
             height="176px"
-            style={{ backgroundImage: `conic-gradient(${stops.join(", ")})` }}
+            style={hidden ? undefined : { backgroundImage: `conic-gradient(${stops.join(", ")})` }}
             width="176px"
           />
           <VStack aria-label="Portfolio allocation by asset" flexGrow={1} gap={1} role="list">
@@ -117,9 +120,13 @@ export function PortfolioAllocation({
                 <DefaultLegendEntry color={colorFor(icon, index)} label={name} seriesId={id} />
                 <HStack alignItems="center" gap={1}>
                   <Text color="fgMuted" font="label2">
-                    {money(usdToFiat(valueUsd, usdExchangeRate), fiatCurrency)}
+                    <PortfolioAmount>
+                      {money(usdToFiat(valueUsd, usdExchangeRate), fiatCurrency)}
+                    </PortfolioAmount>
                   </Text>
-                  <Text font="label2">{percentage.format(valueUsd / total)}</Text>
+                  <Text font="label2">
+                    <PortfolioAmount>{percentage.format(valueUsd / total)}</PortfolioAmount>
+                  </Text>
                 </HStack>
               </HStack>
             ))}
