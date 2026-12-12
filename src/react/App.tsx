@@ -3243,7 +3243,10 @@ function ReceiveView({
           width="224px"
         >
           {payload && qrSvg ? (
-            <div dangerouslySetInnerHTML={{ __html: qrSvg }} />
+            <img
+              alt="QR code for the receiving address"
+              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrSvg)}`}
+            />
           ) : (
             <Text color="fgMuted" font="body">
               {payload ? "Generating QR…" : "Receive not available for this network."}
@@ -3386,9 +3389,9 @@ function AssetsView({
             maxPanelHeight="400px"
           >
             <ShortcutButton
-              compact
               shortcut="O"
               shortcutLabel="Filter assets"
+              size="s"
               startIcon="filter"
               variant="secondary"
             >

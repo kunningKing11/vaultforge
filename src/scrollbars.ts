@@ -42,13 +42,6 @@ function getHorizontalElements(scroll: HTMLElement): HorizontalScrollElements | 
   return scrollbar && thumb ? { scroll, scrollbar, thumb } : null;
 }
 
-function getSidebarVerticalElements(scroll: HTMLElement): VerticalScrollElements | null {
-  const scrollbar = scroll.parentElement?.querySelector<HTMLElement>("[data-sidebar-scrollbar]");
-  const thumb = scrollbar?.querySelector<HTMLElement>("[data-sidebar-scrollbar-thumb]");
-
-  return scrollbar && thumb ? { scroll, scrollbar, thumb } : null;
-}
-
 function maxScrollLeft(scroll: HTMLElement): number {
   return Math.max(0, scroll.scrollWidth - scroll.clientWidth);
 }
@@ -79,30 +72,6 @@ function updateHorizontalScrollbar(scroll: HTMLElement): void {
   const thumbOffset = (scroll.scrollLeft / maxScroll) * (trackWidth - thumbWidth);
   thumb.style.width = `${thumbWidth}px`;
   thumb.style.transform = `translateX(${thumbOffset}px)`;
-}
-
-function updateSidebarVerticalScrollbar(scroll: HTMLElement): void {
-  const elements = getSidebarVerticalElements(scroll);
-  if (!elements) return;
-
-  const { scrollbar, thumb } = elements;
-  const maxScroll = maxScrollTop(scroll);
-  const trackHeight = scrollbar.clientHeight;
-
-  scrollbar.hidden = maxScroll === 0;
-  scrollbar.tabIndex = maxScroll === 0 ? -1 : 0;
-  scrollbar.setAttribute("aria-valuemax", String(Math.round(maxScroll)));
-  scrollbar.setAttribute("aria-valuenow", String(Math.round(scroll.scrollTop)));
-
-  if (maxScroll === 0 || trackHeight === 0) return;
-
-  const thumbHeight = Math.min(
-    trackHeight,
-    Math.max(MIN_THUMB_SIZE, trackHeight * (scroll.clientHeight / scroll.scrollHeight)),
-  );
-  const thumbOffset = (scroll.scrollTop / maxScroll) * (trackHeight - thumbHeight);
-  thumb.style.height = `${thumbHeight}px`;
-  thumb.style.transform = `translateY(${thumbOffset}px)`;
 }
 
 function getMainScroll(): HTMLElement | null {
@@ -161,13 +130,6 @@ function scrollVerticalToThumbPosition(
     Math.max(0, Math.min(maxThumbOffset, thumbOffset)) * (maxScroll / maxThumbOffset);
 }
 
-function syncSidebarVerticalScrollbars(scope: ParentNode = document): void {
-  scope.querySelectorAll<HTMLElement>("[data-sidebar-scroll]").forEach((scroll) => {
-    updateSidebarVerticalScrollbar(scroll);
-    resizeObserver?.observe(scroll);
-  });
-}
-
 function syncMainVerticalScrollbar(): void {
   const scroll = getMainScroll();
   if (scroll) resizeObserver?.observe(scroll);
@@ -178,7 +140,6 @@ function syncAllScrollbars(): void {
   document
     .querySelectorAll<HTMLElement>("[data-horizontal-scroll]")
     .forEach(updateHorizontalScrollbar);
-  syncSidebarVerticalScrollbars();
   syncMainVerticalScrollbar();
 }
 
@@ -187,11 +148,9 @@ export function syncHorizontalScrollbars(scope: ParentNode = document): void {
     updateHorizontalScrollbar(scroll);
     resizeObserver?.observe(scroll);
   });
-  syncSidebarVerticalScrollbars(scope);
 }
 
 export function syncVerticalScrollbar(): void {
-  syncSidebarVerticalScrollbars();
   syncMainVerticalScrollbar();
 }
 
@@ -202,7 +161,6 @@ export function installScrollbarBehavior(): void {
     entries.forEach((entry) => {
       const scroll = entry.target as HTMLElement;
       if (scroll.matches("[data-horizontal-scroll]")) updateHorizontalScrollbar(scroll);
-      if (scroll.matches("[data-sidebar-scroll]")) updateSidebarVerticalScrollbar(scroll);
       if (scroll.matches("[data-main-scroll]")) updateMainVerticalScrollbar();
     });
   });
@@ -213,7 +171,6 @@ export function installScrollbarBehavior(): void {
       const scroll = event.target;
       if (!(scroll instanceof HTMLElement)) return;
       if (scroll.matches("[data-horizontal-scroll]")) updateHorizontalScrollbar(scroll);
-      if (scroll.matches("[data-sidebar-scroll]")) updateSidebarVerticalScrollbar(scroll);
       if (scroll.matches("[data-main-scroll]")) updateMainVerticalScrollbar();
     },
     true,
@@ -223,27 +180,6 @@ export function installScrollbarBehavior(): void {
     "wheel",
     (event) => {
       const target = event.target as HTMLElement;
-      const sidebarScroll = target.closest<HTMLElement>("[data-sidebar-scroll]");
-      const sidebarScrollbar = target.closest<HTMLElement>("[data-sidebar-scrollbar]");
-      const scroll =
-        sidebarScroll ??
-        sidebarScrollbar?.parentElement?.querySelector<HTMLElement>("[data-sidebar-scroll]");
-
-      if (scroll && Math.abs(event.deltaY) >= Math.abs(event.deltaX)) {
-        const maxScroll = maxScrollTop(scroll);
-        const direction = Math.sign(event.deltaY);
-        const canScroll =
-          maxScroll > 0 &&
-          ((direction > 0 && scroll.scrollTop < maxScroll) ||
-            (direction < 0 && scroll.scrollTop > 0));
-
-        if (canScroll) {
-          event.preventDefault();
-          scroll.scrollTop += event.deltaY * WHEEL_SCROLL_MULTIPLIER;
-        }
-        return;
-      }
-
       const horizontalScroll = target.closest<HTMLElement>("[data-horizontal-scroll]");
       if (!horizontalScroll) return;
 
@@ -264,28 +200,6 @@ export function installScrollbarBehavior(): void {
 
   document.addEventListener("pointerdown", (event) => {
     const target = event.target as HTMLElement;
-    const sidebarScrollbar = target.closest<HTMLElement>("[data-sidebar-scrollbar]");
-    if (sidebarScrollbar && !sidebarScrollbar.hidden) {
-      const scroll =
-        sidebarScrollbar.parentElement?.querySelector<HTMLElement>("[data-sidebar-scroll]");
-      const thumb = sidebarScrollbar.querySelector<HTMLElement>("[data-sidebar-scrollbar-thumb]");
-      if (!scroll || !thumb) return;
-
-      const elements = { scroll, scrollbar: sidebarScrollbar, thumb };
-      const scrollbarBounds = sidebarScrollbar.getBoundingClientRect();
-      const thumbBounds = thumb.getBoundingClientRect();
-      const pointerOffset = event.clientY - scrollbarBounds.top;
-      const startedOnThumb = thumb.contains(target);
-      const grabOffset = startedOnThumb ? event.clientY - thumbBounds.top : thumbBounds.height / 2;
-
-      if (!startedOnThumb) scrollVerticalToThumbPosition(elements, pointerOffset - grabOffset);
-
-      sidebarScrollbar.setPointerCapture(event.pointerId);
-      verticalDragState = { ...elements, pointerId: event.pointerId, grabOffset };
-      event.preventDefault();
-      return;
-    }
-
     const mainScrollbar = target.closest<HTMLElement>('[data-vertical-scrollbar="main"]');
     if (mainScrollbar && !mainScrollbar.hidden) {
       const scroll = getMainScroll();
@@ -383,30 +297,6 @@ export function installScrollbarBehavior(): void {
 
   document.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement;
-    const sidebarScrollbar = target.closest<HTMLElement>("[data-sidebar-scrollbar]");
-    if (sidebarScrollbar && !sidebarScrollbar.hidden) {
-      const scroll =
-        sidebarScrollbar.parentElement?.querySelector<HTMLElement>("[data-sidebar-scroll]");
-      if (!scroll) return;
-
-      const increment = Math.max(40, scroll.clientHeight * 0.1);
-      const pageIncrement = Math.max(increment, scroll.clientHeight * 0.9);
-      const keyToOffset: Partial<Record<string, number>> = {
-        ArrowUp: -increment,
-        ArrowDown: increment,
-        PageUp: -pageIncrement,
-        PageDown: pageIncrement,
-        Home: -maxScrollTop(scroll),
-        End: maxScrollTop(scroll),
-      };
-      const offset = keyToOffset[event.key];
-
-      if (offset === undefined) return;
-      event.preventDefault();
-      scroll.scrollTop += offset;
-      return;
-    }
-
     const mainScrollbar = target.closest<HTMLElement>('[data-vertical-scrollbar="main"]');
     if (mainScrollbar && !mainScrollbar.hidden) {
       const scroll = getMainScroll();

@@ -262,10 +262,6 @@ textarea {
   line-height: 0;
 }
 
-.sidebar [data-sidebar-scroll]::-webkit-scrollbar {
-  display: none;
-}
-
 .asset-scroll {
   max-width: 100%;
   padding-bottom: 2px;
@@ -390,7 +386,7 @@ textarea {
   max-width: 100%;
 }
 
-.qr svg {
+.qr img {
   display: block;
   width: 100%;
   height: 100%;
