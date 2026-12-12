@@ -1,4 +1,34 @@
-import type { UniswapOperation, UniswapPreparedStep, UniswapQuote } from "../types";
+import type {
+  CctpComposition,
+  NetworkId,
+  UniswapOperation,
+  UniswapPreparedStep,
+  UniswapQuote,
+} from "../types";
+import { assetKey } from "./model";
+
+export function swapTokenKey(network: NetworkId, token: string): string {
+  return assetKey({ network, token_address: token === nativeSwapToken(network) ? null : token });
+}
+
+export function matchesCctpComposition(
+  composition: CctpComposition,
+  fromKey: string,
+  toKey: string,
+  inputAmount: string,
+): boolean {
+  const { bridge, order } = composition;
+  const bridgeFirst = order === "bridge_then_swap";
+  return (
+    composition.amount_base_units === inputAmount &&
+    swapTokenKey(bridge.source, bridgeFirst ? bridge.source_usdc : composition.token_in) ===
+      fromKey &&
+    swapTokenKey(
+      bridge.destination,
+      bridgeFirst ? composition.token_out : bridge.destination_usdc,
+    ) === toKey
+  );
+}
 
 /** A changed next step needs a new fee review, even if its price terms match. */
 export function canSubmitFromQuote(quote: UniswapQuote, prepared: UniswapPreparedStep): boolean {

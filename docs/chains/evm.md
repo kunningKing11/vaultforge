@@ -8,4 +8,5 @@
 - Relay supports same-chain and cross-chain swaps among the listed networks. The input can be a native coin or an ERC-20 token. The output must be an ERC-20 token.
 - LI.FI supports same-chain swaps with native coins or ERC-20 tokens when the wallet can verify the returned transaction. LI.FI bridges are unavailable.
 - Circle transfers move Circle-issued USDC among the listed networks except BNB Smart Chain, and between those networks and Solana. Bridged USDC contracts are ineligible.
+- In Swap, eligible routes can swap into Circle-issued USDC before bridging or bridge USDC before a destination swap. Each leg has its own review, and the next leg becomes available after the preceding leg finalizes.
 - NFT management is unavailable.

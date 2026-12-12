@@ -42,7 +42,12 @@ import {
   NetworkSelect,
   resolveMaxAmount,
 } from "./TransferFields";
-import { nativeSwapToken, quoteProvider } from "./uniswapFlow";
+import {
+  matchesCctpComposition,
+  nativeSwapToken,
+  quoteProvider,
+  swapTokenKey,
+} from "./uniswapFlow";
 import type { UniswapController } from "./useUniswap";
 
 const QUOTE_REFRESH_SECONDS = 15;
@@ -145,7 +150,7 @@ export function UniswapView({
     : undefined;
   const settled =
     started?.stage === "done" && started.terminal && !started.needs_sync ? started : undefined;
-  const awaitingSettlement = Boolean(onSettled && started?.stage === "done" && !settled);
+  const awaitingSettlement = started?.stage === "done" && !settled;
   const quote = controller.quote;
   const clearQuote = controller.clearQuote;
   useEffect(() => {
@@ -206,15 +211,7 @@ export function UniswapView({
   const composedRoute =
     onSelectComposition &&
     composition &&
-    matchesBridge(
-      composition.bridge,
-      composition.order === "bridge_then_swap"
-        ? composition.bridge.source_usdc
-        : composition.token_in,
-      composition.order === "bridge_then_swap"
-        ? composition.token_out
-        : composition.bridge.destination_usdc,
-    )
+    matchesCctpComposition(composition, fromKey, toKey, enteredBaseUnits)
       ? composition
       : null;
   const cctpOutput = cctpQuote ? BigInt(cctpQuote.amount_base_units) : null;
@@ -326,14 +323,16 @@ export function UniswapView({
             }
           />
         )}
-        {!active && justCompleted && (
+        {!active && (settled || (!preset && justCompleted)) && (
           <Text font="headline" color="fgPositive">
             Swap complete
           </Text>
         )}
         {awaitingSettlement && (
           <Text color="fgMuted" font="body" role="status">
-            Waiting for swap finality before continuing to Circle CCTP.
+            {onSettled
+              ? "Waiting for swap finality before continuing to Circle CCTP."
+              : "Waiting for swap finality."}
           </Text>
         )}
         {onSettled && settled && (
@@ -341,7 +340,7 @@ export function UniswapView({
             Continue to Circle CCTP
           </Button>
         )}
-        {!active && !awaitingSettlement && !(onSettled && settled) && (
+        {!active && !awaitingSettlement && !settled && (
           <VStack gap={2}>
             <NetworkSelect
               disabled={locked}
@@ -617,7 +616,7 @@ export function UniswapView({
                   <Button
                     disabled={busy || quote.deadline * 1000 <= Date.now()}
                     onClick={() => {
-                      if (onSettled) setStartedQuoteId(quote.id);
+                      if (preset) setStartedQuoteId(quote.id);
                       void controller.start();
                     }}
                   >
@@ -807,10 +806,6 @@ export function UniswapView({
         })}
     </VStack>
   );
-}
-
-function swapTokenKey(network: NetworkId, token: string): string {
-  return assetKey({ network, token_address: token === nativeSwapToken(network) ? null : token });
 }
 
 function assetForSwapToken(assets: Asset[], network: NetworkId, token: string) {
