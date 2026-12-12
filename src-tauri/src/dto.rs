@@ -26,16 +26,20 @@ impl FiatCurrency {
     }
 }
 
-fn default_fiat_currency() -> FiatCurrency {
+pub(crate) fn default_fiat_currency() -> FiatCurrency {
     FiatCurrency::Usd
 }
 
-fn default_usd_exchange_rate() -> f64 {
+pub(crate) fn default_usd_exchange_rate() -> f64 {
     1.0
 }
 
 pub(crate) fn default_hide_below_usd() -> f64 {
     1.0
+}
+
+pub(crate) fn default_group_assets_by_chain() -> bool {
+    true
 }
 
 #[derive(Clone, Deserialize, Serialize)]

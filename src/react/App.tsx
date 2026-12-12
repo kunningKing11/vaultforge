@@ -114,6 +114,8 @@ import {
   type ColorScheme,
   createInitialAppState,
   createSetupWizardState,
+  DEFAULT_COLOR_SCHEME,
+  DEFAULT_WALLET_SETTINGS,
   emptySendDraft,
   findAsset,
   isPendingTransactionActivity,
@@ -771,13 +773,16 @@ function WalletApplication({
     onSession: commitSession,
   });
 
-  const saveWalletSettings = useCallback(
-    async (settings: Parameters<typeof walletApi.updateWalletSettings>[0]) => {
+  const runSettingsCommand = useCallback(
+    async (
+      command: "update_wallet_settings" | "reset_wallet_settings",
+      action: () => Promise<WalletSession>,
+    ) => {
       if (!beginOperation()) return null;
       try {
-        const session = await walletApi.updateWalletSettings(settings);
+        const session = await action();
         commitSession(session);
-        toast("Wallet settings updated.", "success");
+        toast(successMessage(command), "success");
         return session;
       } catch (error) {
         toast(formatError(error), "error");
@@ -787,6 +792,17 @@ function WalletApplication({
       }
     },
     [beginOperation, commitSession, endOperation, toast],
+  );
+
+  const saveWalletSettings = useCallback(
+    (settings: Parameters<typeof walletApi.updateWalletSettings>[0]) =>
+      runSettingsCommand("update_wallet_settings", () => walletApi.updateWalletSettings(settings)),
+    [runSettingsCommand],
+  );
+
+  const resetWalletSettings = useCallback(
+    () => runSettingsCommand("reset_wallet_settings", () => walletApi.resetWalletSettings()),
+    [runSettingsCommand],
   );
 
   const saveContact = useCallback(
@@ -976,6 +992,7 @@ function WalletApplication({
           onRefresh={() => void refreshPortfolio()}
           onSign={signTransaction}
           onSignDonation={signTransfer}
+          onResetSettings={resetWalletSettings}
           onSaveSettings={saveWalletSettings}
           portfolioRefresh={{ minutes: portfolioRefreshMinutes, save: savePortfolioRefreshMinutes }}
           onSaveContact={saveContact}
@@ -1107,7 +1124,7 @@ function FirstRunDisclaimer({ onAccept }: { onAccept: () => void }) {
 function useColorScheme(): [ColorScheme, (scheme: ColorScheme) => void] {
   const [colorScheme, setColorSchemeState] = useState<ColorScheme>(() => {
     const stored = window.localStorage.getItem("vaultforge-color-scheme");
-    return stored === "light" || stored === "dark" ? stored : "dark";
+    return stored === "light" || stored === "dark" ? stored : DEFAULT_COLOR_SCHEME;
   });
   const setColorScheme = useCallback((scheme: ColorScheme) => {
     window.localStorage.setItem("vaultforge-color-scheme", scheme);
@@ -1550,6 +1567,7 @@ function WalletShell({
   onRefresh,
   onSign,
   onSignDonation,
+  onResetSettings,
   onSaveSettings,
   portfolioRefresh,
   onSaveContact,
@@ -1577,6 +1595,7 @@ function WalletShell({
   onRefresh: () => void;
   onSign: (draft: SendDraft) => Promise<void>;
   onSignDonation: (draft: SendDraft) => Promise<SignedTransaction | null>;
+  onResetSettings: () => Promise<WalletSession | null>;
   onSaveSettings: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<WalletSession | null>;
@@ -1720,6 +1739,7 @@ function WalletShell({
             onCancelSignedTransaction={onCancelSignedTransaction}
             onOpenDonation={() => setDonationVisible(true)}
             onSign={onSign}
+            onResetSettings={onResetSettings}
             onSaveSettings={onSaveSettings}
             portfolioRefresh={portfolioRefresh}
             onSettingsDirtyChange={onSettingsDirtyChange}
@@ -1793,6 +1813,7 @@ function WalletView({
   onCancelSignedTransaction,
   onOpenDonation,
   onSign,
+  onResetSettings,
   onSaveSettings,
   portfolioRefresh,
   onSettingsDirtyChange,
@@ -1817,6 +1838,7 @@ function WalletView({
   onCancelSignedTransaction: () => Promise<void>;
   onOpenDonation: () => void;
   onSign: (draft: SendDraft) => Promise<void>;
+  onResetSettings: () => Promise<WalletSession | null>;
   onSaveSettings: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<WalletSession | null>;
@@ -1917,6 +1939,7 @@ function WalletView({
         colorScheme={colorScheme}
         onDirtyChange={onSettingsDirtyChange}
         onOpenDonation={onOpenDonation}
+        onReset={onResetSettings}
         onSave={onSaveSettings}
         portfolioRefresh={portfolioRefresh}
         setColorScheme={setColorScheme}
@@ -3879,6 +3902,7 @@ function SettingsView({
   colorScheme,
   onDirtyChange,
   onOpenDonation,
+  onReset,
   onSave,
   portfolioRefresh,
   setColorScheme,
@@ -3890,6 +3914,7 @@ function SettingsView({
   colorScheme: ColorScheme;
   onDirtyChange: (dirty: boolean) => void;
   onOpenDonation: () => void;
+  onReset: () => Promise<WalletSession | null>;
   onSave: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<WalletSession | null>;
@@ -3918,6 +3943,16 @@ function SettingsView({
     groupAssetsByChain !== wallet.groupAssetsByChain ||
     refreshMinutes !== portfolioRefresh.minutes ||
     credentialsDirty;
+  const atDefaults =
+    name === wallet.name &&
+    fiatCurrency === DEFAULT_WALLET_SETTINGS.fiatCurrency &&
+    autoLockTimeoutSecs === DEFAULT_WALLET_SETTINGS.autoLockTimeoutSecs &&
+    useCryptoSymbols === DEFAULT_WALLET_SETTINGS.useCryptoSymbols &&
+    hideBelowValid &&
+    hideBelowParsed === DEFAULT_WALLET_SETTINGS.hideBelowUsd &&
+    groupAssetsByChain === DEFAULT_WALLET_SETTINGS.groupAssetsByChain &&
+    refreshMinutes === DEFAULT_PORTFOLIO_REFRESH_MINUTES &&
+    colorScheme === DEFAULT_COLOR_SCHEME;
   useLayoutEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   const submit: SubmitEventHandler<HTMLFormElement> = async (event) => {
@@ -3938,6 +3973,23 @@ function SettingsView({
       const savedName = session.wallet_name;
       setName((current) => (current === name ? savedName : current));
     }
+  };
+  const resetDefaults = async () => {
+    const session = await onReset();
+    if (!session || session.locked || !session.has_wallet) return;
+    portfolioRefresh.save(DEFAULT_PORTFOLIO_REFRESH_MINUTES);
+    setColorScheme(DEFAULT_COLOR_SCHEME);
+    setName(session.wallet_name ?? wallet.name);
+    setFiatCurrency(session.fiat_currency ?? DEFAULT_WALLET_SETTINGS.fiatCurrency);
+    setAutoLockTimeoutSecs(
+      session.auto_lock_timeout_secs ?? DEFAULT_WALLET_SETTINGS.autoLockTimeoutSecs,
+    );
+    setUseCryptoSymbols(session.use_crypto_symbols ?? DEFAULT_WALLET_SETTINGS.useCryptoSymbols);
+    setHideBelowUsd(String(session.hide_below_usd ?? DEFAULT_WALLET_SETTINGS.hideBelowUsd));
+    setGroupAssetsByChain(
+      session.group_assets_by_chain ?? DEFAULT_WALLET_SETTINGS.groupAssetsByChain,
+    );
+    setRefreshMinutes(DEFAULT_PORTFOLIO_REFRESH_MINUTES);
   };
   return (
     <ContentCard background="bgElevation1" borderRadius={400} gap={3} maxWidth="760px" padding={4}>
@@ -3970,28 +4022,15 @@ function SettingsView({
             }))}
             value={autoLockTimeoutSecs === null ? "0" : String(autoLockTimeoutSecs)}
           />
-          <HStack alignItems="end" flexWrap="wrap" gap={1}>
-            <Box minWidth={0} style={{ flex: "1 1 200px" }}>
-              <CdsSelect
-                label="Balance auto-refresh"
-                onChange={(value) => {
-                  const option = PORTFOLIO_REFRESH_OPTIONS.find((option) => option.value === value);
-                  if (option) setRefreshMinutes(option.value);
-                }}
-                options={PORTFOLIO_REFRESH_OPTIONS}
-                value={refreshMinutes}
-              />
-            </Box>
-            <Button
-              disabled={refreshMinutes === DEFAULT_PORTFOLIO_REFRESH_MINUTES}
-              onClick={() => setRefreshMinutes(DEFAULT_PORTFOLIO_REFRESH_MINUTES)}
-              size="s"
-              type="button"
-              variant="secondary"
-            >
-              Reset to default
-            </Button>
-          </HStack>
+          <CdsSelect
+            label="Balance auto-refresh"
+            onChange={(value) => {
+              const option = PORTFOLIO_REFRESH_OPTIONS.find((option) => option.value === value);
+              if (option) setRefreshMinutes(option.value);
+            }}
+            options={PORTFOLIO_REFRESH_OPTIONS}
+            value={refreshMinutes}
+          />
           <CdsSelect
             label="Display currency"
             onChange={(value) => setFiatCurrency(value as FiatCurrency)}
@@ -4019,7 +4058,7 @@ function SettingsView({
           >
             Group assets across chains
           </Switch>
-          <HStack>
+          <HStack flexWrap="wrap" gap={2}>
             <ShortcutButton
               shortcut="V"
               shortcutLabel="Save settings"
@@ -4029,6 +4068,14 @@ function SettingsView({
             >
               Save settings
             </ShortcutButton>
+            <Button
+              disabled={busy || atDefaults}
+              onClick={() => void resetDefaults()}
+              type="button"
+              variant="secondary"
+            >
+              Reset to defaults
+            </Button>
           </HStack>
         </VStack>
       </form>
@@ -4705,6 +4752,7 @@ function successMessage(command: SessionCommand) {
     import_wallet: "Wallet imported successfully.",
     unlock_wallet: "Wallet unlocked.",
     update_wallet_settings: "Wallet settings updated.",
+    reset_wallet_settings: "Wallet settings reset to defaults.",
     send_transaction: "Signed transaction broadcast to RPC provider.",
     swap_tokens: "Swaps are not implemented. No funds were moved.",
     clear_wallet: "Local wallet cleared.",

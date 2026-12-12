@@ -17,6 +17,15 @@ import type {
 
 export type ColorScheme = "light" | "dark";
 
+export const DEFAULT_COLOR_SCHEME: ColorScheme = "dark";
+export const DEFAULT_WALLET_SETTINGS = {
+  fiatCurrency: "USD" as FiatCurrency,
+  autoLockTimeoutSecs: null as number | null,
+  useCryptoSymbols: false,
+  hideBelowUsd: 1,
+  groupAssetsByChain: true,
+} as const;
+
 export function assetKey(asset: AssetIdentity): string {
   const address = asset.token_address ?? null;
   const identifier =
@@ -259,10 +268,10 @@ export function createSetupWizardState(): SetupWizardState {
     recoveryPhraseVisible: false,
     acknowledgedBackup: false,
     wordCount: 12,
-    fiatCurrency: "USD",
+    fiatCurrency: DEFAULT_WALLET_SETTINGS.fiatCurrency,
     enabledNetworks: networks.map((network) => network.id),
-    autoLockTimeoutSecs: null,
-    useCryptoSymbols: false,
+    autoLockTimeoutSecs: DEFAULT_WALLET_SETTINGS.autoLockTimeoutSecs,
+    useCryptoSymbols: DEFAULT_WALLET_SETTINGS.useCryptoSymbols,
   };
 }
 

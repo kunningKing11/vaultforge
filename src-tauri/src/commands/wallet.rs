@@ -12,7 +12,8 @@ use crate::derivation::{
 };
 use crate::dto::{
     ActivityEventDetail, FiatCurrency, Wallet, WalletRefreshResult, WalletSession,
-    default_hide_below_usd,
+    default_fiat_currency, default_group_assets_by_chain, default_hide_below_usd,
+    default_usd_exchange_rate,
 };
 use crate::operations::Operation;
 use crate::operations::reconcile_operation;
@@ -95,6 +96,71 @@ fn validate_hide_below_usd(hide_below_usd: f64) -> Result<(), String> {
     Ok(())
 }
 
+fn commit_wallet_settings(
+    state: &mut AppState,
+    name: Option<String>,
+    fiat_currency: FiatCurrency,
+    usd_exchange_rate: f64,
+    auto_lock_timeout_secs: Option<u64>,
+    use_crypto_symbols: bool,
+    hide_below_usd: f64,
+    group_assets_by_chain: bool,
+) -> Result<WalletSession, String> {
+    if state.locked {
+        return Err("Wallet is locked".to_string());
+    }
+    validate_hide_below_usd(hide_below_usd)?;
+    let (
+        previous_name,
+        previous_fiat_currency,
+        previous_usd_exchange_rate,
+        previous_auto_lock_timeout_secs,
+        previous_use_crypto_symbols,
+        previous_hide_below_usd,
+        previous_group_assets_by_chain,
+    ) = {
+        let wallet = state
+            .wallet
+            .as_mut()
+            .ok_or_else(|| "No wallet exists yet".to_string())?;
+        let previous = (
+            wallet.name.clone(),
+            wallet.fiat_currency,
+            wallet.usd_exchange_rate,
+            wallet.auto_lock_timeout_secs,
+            wallet.use_crypto_symbols,
+            wallet.hide_below_usd,
+            wallet.group_assets_by_chain,
+        );
+        let next_name = name.unwrap_or_else(|| previous.0.clone());
+        apply_wallet_settings(
+            wallet,
+            next_name,
+            fiat_currency,
+            usd_exchange_rate,
+            auto_lock_timeout_secs,
+            use_crypto_symbols,
+            hide_below_usd,
+            group_assets_by_chain,
+        );
+        previous
+    };
+    if let Err(error) = persist_state_wallet(state) {
+        if let Some(wallet) = state.wallet.as_mut() {
+            wallet.name = previous_name;
+            wallet.fiat_currency = previous_fiat_currency;
+            wallet.usd_exchange_rate = previous_usd_exchange_rate;
+            wallet.auto_lock_timeout_secs = previous_auto_lock_timeout_secs;
+            wallet.use_crypto_symbols = previous_use_crypto_symbols;
+            wallet.hide_below_usd = previous_hide_below_usd;
+            wallet.group_assets_by_chain = previous_group_assets_by_chain;
+        }
+        return Err(error);
+    }
+    state.advance_wallet_generation();
+    Ok(session_from_state(state))
+}
+
 #[tauri::command]
 pub(crate) async fn update_wallet_settings(
     state: State<'_, Mutex<AppState>>,
@@ -133,23 +199,37 @@ pub(crate) async fn update_wallet_settings(
     if !state.can_commit_refresh(wallet_generation) {
         return Err("Wallet changed while updating settings".to_string());
     }
-    let wallet = state
-        .wallet
-        .as_mut()
-        .ok_or_else(|| "No wallet exists yet".to_string())?;
-    apply_wallet_settings(
-        wallet,
-        name,
+    commit_wallet_settings(
+        &mut state,
+        Some(name),
         fiat_currency,
         usd_exchange_rate,
         auto_lock_timeout_secs,
         use_crypto_symbols,
         hide_below_usd,
         group_assets_by_chain,
-    );
-    state.advance_wallet_generation();
-    persist_state_wallet(&mut state)?;
-    Ok(session_from_state(&state))
+    )
+}
+
+fn reset_wallet_settings_in_state(state: &mut AppState) -> Result<WalletSession, String> {
+    commit_wallet_settings(
+        state,
+        None,
+        default_fiat_currency(),
+        default_usd_exchange_rate(),
+        None,
+        false,
+        default_hide_below_usd(),
+        default_group_assets_by_chain(),
+    )
+}
+
+#[tauri::command]
+pub(crate) fn reset_wallet_settings(
+    state: State<'_, Mutex<AppState>>,
+) -> Result<WalletSession, String> {
+    let mut state = state.lock().map_err(|_| "State lock failed")?;
+    reset_wallet_settings_in_state(&mut state)
 }
 
 #[tauri::command]
@@ -286,7 +366,7 @@ pub(crate) async fn create_wallet(
         auto_lock_timeout_secs,
         use_crypto_symbols,
         hide_below_usd: default_hide_below_usd(),
-        group_assets_by_chain: true,
+        group_assets_by_chain: default_group_assets_by_chain(),
         contacts: Vec::new(),
         skip_contact_delete_confirmation: false,
     };
@@ -362,7 +442,7 @@ pub(crate) async fn import_wallet(
         auto_lock_timeout_secs,
         use_crypto_symbols,
         hide_below_usd: default_hide_below_usd(),
-        group_assets_by_chain: true,
+        group_assets_by_chain: default_group_assets_by_chain(),
         contacts: Vec::new(),
         skip_contact_delete_confirmation: false,
     };

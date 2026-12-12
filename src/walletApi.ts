@@ -62,6 +62,7 @@ export const walletApi = {
     hideBelowUsd: number;
     groupAssetsByChain: boolean;
   }) => invoke<WalletSession>("update_wallet_settings", args),
+  resetWalletSettings: () => invoke<WalletSession>("reset_wallet_settings"),
   signTransaction: (args: {
     to: string;
     symbol: string;

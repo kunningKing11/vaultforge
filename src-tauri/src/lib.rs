@@ -80,6 +80,7 @@ pub fn run() {
             commands::provider_credentials::has_uniswap_api_key,
             commands::provider_credentials::set_uniswap_api_key,
             commands::wallet::update_wallet_settings,
+            commands::wallet::reset_wallet_settings,
             commands::wallet::save_contact,
             commands::wallet::delete_contact,
             commands::wallet::create_wallet,

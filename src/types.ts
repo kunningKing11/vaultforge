@@ -187,6 +187,7 @@ export type SessionCommand =
   | "import_wallet"
   | "unlock_wallet"
   | "update_wallet_settings"
+  | "reset_wallet_settings"
   | "send_transaction"
   | "swap_tokens"
   | "clear_wallet"

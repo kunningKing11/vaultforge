@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use super::{
     apply_wallet_settings, delete_contact_from_state, finish_operation_recovery,
-    refresh_filecoin_address, validate_hide_below_usd,
+    refresh_filecoin_address, reset_wallet_settings_in_state, validate_hide_below_usd,
 };
 use crate::contacts::Contact;
 use crate::dto::{FiatCurrency, Wallet};
@@ -194,6 +194,60 @@ fn rejects_invalid_hide_below_usd_settings() {
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.01] {
         assert!(validate_hide_below_usd(invalid).is_err());
     }
+}
+
+#[test]
+fn reset_wallet_settings_restores_defaults_and_rolls_back_on_failure() {
+    let path = std::env::temp_dir().join(format!(
+        "vaultforge-reset-settings-{}",
+        crate::activity::random_hex(16)
+    ));
+    let mut state = recovery_state(path.clone());
+    let password = "test settings wallet password";
+    let (key, salt) = super::derive_storage_key(password, None).unwrap();
+    {
+        let wallet = state.wallet.as_mut().unwrap();
+        wallet.fiat_currency = FiatCurrency::Eur;
+        wallet.usd_exchange_rate = 0.92;
+        wallet.auto_lock_timeout_secs = Some(900);
+        wallet.use_crypto_symbols = true;
+        wallet.hide_below_usd = 10.0;
+        wallet.group_assets_by_chain = false;
+    }
+
+    state.encryption_key = None;
+    assert!(reset_wallet_settings_in_state(&mut state).is_err());
+    let wallet = state.wallet.as_ref().unwrap();
+    assert_eq!(wallet.fiat_currency, FiatCurrency::Eur);
+    assert_eq!(wallet.usd_exchange_rate, 0.92);
+    assert_eq!(wallet.auto_lock_timeout_secs, Some(900));
+    assert!(wallet.use_crypto_symbols);
+    assert_eq!(wallet.hide_below_usd, 10.0);
+    assert!(!wallet.group_assets_by_chain);
+
+    state.locked = true;
+    assert!(reset_wallet_settings_in_state(&mut state).is_err());
+    state.locked = false;
+
+    state.encryption_key = Some(key);
+    state.storage_salt = Some(salt);
+    let session = reset_wallet_settings_in_state(&mut state).unwrap();
+    assert_eq!(session.wallet_name.as_deref(), Some("Recovery wallet"));
+    assert_eq!(session.fiat_currency, Some(FiatCurrency::Usd));
+    assert_eq!(session.usd_exchange_rate, Some(1.0));
+    assert_eq!(session.auto_lock_timeout_secs, None);
+    assert!(!session.use_crypto_symbols);
+    assert_eq!(session.hide_below_usd, 1.0);
+    assert!(session.group_assets_by_chain);
+
+    let stored = super::read_stored_wallet(&path).unwrap().unwrap();
+    let decrypted = super::decrypt_wallet(&stored, password).unwrap();
+    assert_eq!(decrypted.wallet().fiat_currency, FiatCurrency::Usd);
+    assert_eq!(decrypted.wallet().auto_lock_timeout_secs, None);
+    assert!(!decrypted.wallet().use_crypto_symbols);
+    assert_eq!(decrypted.wallet().hide_below_usd, 1.0);
+    assert!(decrypted.wallet().group_assets_by_chain);
+    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
