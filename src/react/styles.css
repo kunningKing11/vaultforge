@@ -676,10 +676,6 @@ textarea {
   box-sizing: border-box;
 }
 
-.version-repository-button > :first-child {
-  flex-grow: 0;
-}
-
 .version-document {
   color: var(--color-fg);
   font-size: var(--fontSize-body);

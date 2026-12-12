@@ -1,5 +1,6 @@
 import { Button } from "@coinbase/cds-web/buttons";
-import { VStack } from "@coinbase/cds-web/layout";
+import { Icon } from "@coinbase/cds-web/icons/Icon";
+import { HStack, VStack } from "@coinbase/cds-web/layout";
 import { Modal, ModalBody, ModalHeader, PopoverPanel } from "@coinbase/cds-web/overlays";
 import { useToast } from "@coinbase/cds-web/overlays/useToast";
 import { Link, Text } from "@coinbase/cds-web/typography";
@@ -50,7 +51,10 @@ export function VersionInformation() {
               size="s"
               variant="secondary"
             >
-              Show roadmap
+              <HStack alignItems="center" gap={1} justifyContent="center">
+                <Icon aria-hidden="true" color="currentColor" name="documentation" size="s" />
+                <span>View roadmap</span>
+              </HStack>
             </Button>
             <Button
               onClick={() => {
@@ -64,6 +68,7 @@ export function VersionInformation() {
             </Button>
             <Button
               as="a"
+              color="fgPrimary"
               href={githubRepository}
               onClick={(event) => {
                 if (isTauri()) {
@@ -74,14 +79,15 @@ export function VersionInformation() {
                 }
                 closePopover();
               }}
-              className="version-repository-button"
               rel="noopener noreferrer"
               size="s"
-              startIcon="gitHubLogo"
               target="_blank"
               variant="secondary"
             >
-              View repository
+              <HStack alignItems="center" gap={1} justifyContent="center">
+                <Icon aria-hidden="true" color="currentColor" name="gitHubLogo" size="s" />
+                <span>View repository</span>
+              </HStack>
             </Button>
           </VStack>
         )}
