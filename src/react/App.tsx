@@ -154,14 +154,14 @@ const AUTO_LOCK_OPTIONS = [
   { label: "30 minutes", value: "1800" },
   { label: "1 hour", value: "3600" },
 ] as const;
-const PORTFOLIO_REFRESH_OPTIONS = [
-  { label: "Off", value: "0" },
-  { label: "2 minutes", value: "2" },
-  { label: "5 minutes", value: "5" },
-  { label: "15 minutes", value: "15" },
-] as const;
+const DEFAULT_PORTFOLIO_REFRESH_MINUTES = "5";
+const PORTFOLIO_REFRESH_VALUES = ["0", "2", DEFAULT_PORTFOLIO_REFRESH_MINUTES, "15"] as const;
+const PORTFOLIO_REFRESH_OPTIONS = PORTFOLIO_REFRESH_VALUES.map((value) => ({
+  label: value === "0" ? "Off" : `${value} minutes`,
+  value,
+}));
 const PORTFOLIO_REFRESH_STORAGE_KEY = "vaultforge-portfolio-refresh-minutes";
-type PortfolioRefreshMinutes = (typeof PORTFOLIO_REFRESH_OPTIONS)[number]["value"];
+type PortfolioRefreshMinutes = (typeof PORTFOLIO_REFRESH_VALUES)[number];
 type PortfolioRefreshPreference = {
   minutes: PortfolioRefreshMinutes;
   save: (minutes: PortfolioRefreshMinutes) => void;
@@ -240,16 +240,23 @@ function WalletApplication({
     () => {
       try {
         const stored = window.localStorage.getItem(PORTFOLIO_REFRESH_STORAGE_KEY);
-        return PORTFOLIO_REFRESH_OPTIONS.find((option) => option.value === stored)?.value ?? "5";
+        return (
+          PORTFOLIO_REFRESH_OPTIONS.find((option) => option.value === stored)?.value ??
+          DEFAULT_PORTFOLIO_REFRESH_MINUTES
+        );
       } catch {
-        return "5";
+        return DEFAULT_PORTFOLIO_REFRESH_MINUTES;
       }
     },
   );
   const savePortfolioRefreshMinutes = (minutes: PortfolioRefreshMinutes) => {
     setPortfolioRefreshMinutes(minutes);
     try {
-      window.localStorage.setItem(PORTFOLIO_REFRESH_STORAGE_KEY, minutes);
+      if (minutes === DEFAULT_PORTFOLIO_REFRESH_MINUTES) {
+        window.localStorage.removeItem(PORTFOLIO_REFRESH_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(PORTFOLIO_REFRESH_STORAGE_KEY, minutes);
+      }
     } catch {
       // The selected interval still applies for this session.
     }
@@ -3705,15 +3712,28 @@ function SettingsView({
             }))}
             value={autoLockTimeoutSecs === null ? "0" : String(autoLockTimeoutSecs)}
           />
-          <CdsSelect
-            label="Balance auto-refresh"
-            onChange={(value) => {
-              const option = PORTFOLIO_REFRESH_OPTIONS.find((option) => option.value === value);
-              if (option) setRefreshMinutes(option.value);
-            }}
-            options={PORTFOLIO_REFRESH_OPTIONS}
-            value={refreshMinutes}
-          />
+          <HStack alignItems="end" flexWrap="wrap" gap={1}>
+            <Box minWidth={0} style={{ flex: "1 1 200px" }}>
+              <CdsSelect
+                label="Balance auto-refresh"
+                onChange={(value) => {
+                  const option = PORTFOLIO_REFRESH_OPTIONS.find((option) => option.value === value);
+                  if (option) setRefreshMinutes(option.value);
+                }}
+                options={PORTFOLIO_REFRESH_OPTIONS}
+                value={refreshMinutes}
+              />
+            </Box>
+            <Button
+              disabled={refreshMinutes === DEFAULT_PORTFOLIO_REFRESH_MINUTES}
+              onClick={() => setRefreshMinutes(DEFAULT_PORTFOLIO_REFRESH_MINUTES)}
+              size="s"
+              type="button"
+              variant="secondary"
+            >
+              Reset to default
+            </Button>
+          </HStack>
           <CdsSelect
             label="Display currency"
             onChange={(value) => setFiatCurrency(value as FiatCurrency)}
