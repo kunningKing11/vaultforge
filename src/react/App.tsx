@@ -154,6 +154,19 @@ const AUTO_LOCK_OPTIONS = [
   { label: "30 minutes", value: "1800" },
   { label: "1 hour", value: "3600" },
 ] as const;
+const PORTFOLIO_REFRESH_OPTIONS = [
+  { label: "Off", value: "0" },
+  { label: "2 minutes", value: "2" },
+  { label: "5 minutes", value: "5" },
+  { label: "15 minutes", value: "15" },
+] as const;
+const PORTFOLIO_REFRESH_STORAGE_KEY = "vaultforge-portfolio-refresh-minutes";
+type PortfolioRefreshMinutes = (typeof PORTFOLIO_REFRESH_OPTIONS)[number]["value"];
+type PortfolioRefreshPreference = {
+  minutes: PortfolioRefreshMinutes;
+  save: (minutes: PortfolioRefreshMinutes) => void;
+};
+
 const QR_RESILIENCE_OPTIONS: ReadonlyArray<{ value: QrResilience; label: string }> = [
   { value: "L", label: "Low (~7% recovery)" },
   { value: "M", label: "Medium (~15% recovery)" },
@@ -223,11 +236,30 @@ function WalletApplication({
       return false;
     }
   });
+  const [portfolioRefreshMinutes, setPortfolioRefreshMinutes] = useState<PortfolioRefreshMinutes>(
+    () => {
+      try {
+        const stored = window.localStorage.getItem(PORTFOLIO_REFRESH_STORAGE_KEY);
+        return PORTFOLIO_REFRESH_OPTIONS.find((option) => option.value === stored)?.value ?? "5";
+      } catch {
+        return "5";
+      }
+    },
+  );
+  const savePortfolioRefreshMinutes = (minutes: PortfolioRefreshMinutes) => {
+    setPortfolioRefreshMinutes(minutes);
+    try {
+      window.localStorage.setItem(PORTFOLIO_REFRESH_STORAGE_KEY, minutes);
+    } catch {
+      // The selected interval still applies for this session.
+    }
+  };
   const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
   const stateRef = useRef(state);
   const operationRef = useRef(false);
   const lockRequestedRef = useRef(false);
   const refreshIdRef = useRef(0);
+  const activeRefreshIdRef = useRef<number | null>(null);
   const autoLockStopRef = useRef<() => void>(() => undefined);
   const lockWalletRef = useRef<() => void>(() => undefined);
   const toastRef = useRef<ToastFn>(() => undefined);
@@ -313,6 +345,7 @@ function WalletApplication({
 
   const invalidatePortfolioRefresh = useCallback(() => {
     refreshIdRef.current += 1;
+    activeRefreshIdRef.current = null;
     setState((current) => ({ ...current, portfolio: { ...current.portfolio, status: "idle" } }));
   }, []);
 
@@ -424,6 +457,7 @@ function WalletApplication({
   const refreshPortfolioInBackground = useCallback(async () => {
     if (lockRequestedRef.current) return;
     const refreshId = ++refreshIdRef.current;
+    activeRefreshIdRef.current = refreshId;
     setState((current) => ({
       ...current,
       portfolio: { ...current.portfolio, status: "refreshing" },
@@ -441,6 +475,8 @@ function WalletApplication({
           portfolio: { ...current.portfolio, status: "stale" },
         }));
       }
+    } finally {
+      if (activeRefreshIdRef.current === refreshId) activeRefreshIdRef.current = null;
     }
   }, [commitPortfolioRefresh]);
 
@@ -461,10 +497,30 @@ function WalletApplication({
     };
   }, [refreshPortfolioInBackground]);
 
+  const walletStatus = state.wallet.status;
+  useEffect(() => {
+    if (walletStatus !== "unlocked" || isOffline || portfolioRefreshMinutes === "0") return;
+    const timer = window.setInterval(
+      () => {
+        if (!operationRef.current && activeRefreshIdRef.current === null && navigator.onLine) {
+          void refreshPortfolioInBackground();
+        }
+      },
+      Number(portfolioRefreshMinutes) * 60_000,
+    );
+    return () => window.clearInterval(timer);
+  }, [isOffline, portfolioRefreshMinutes, refreshPortfolioInBackground, walletStatus]);
+
   const refreshPortfolio = useCallback(async () => {
-    if (operationRef.current || stateRef.current.portfolio.status === "refreshing") return;
+    if (operationRef.current || activeRefreshIdRef.current !== null) return;
     invalidatePortfolioRefresh();
-    await runRefreshCommand("refresh_portfolio", () => walletApi.refreshPortfolio());
+    const refreshId = refreshIdRef.current;
+    activeRefreshIdRef.current = refreshId;
+    try {
+      await runRefreshCommand("refresh_portfolio", () => walletApi.refreshPortfolio());
+    } finally {
+      if (activeRefreshIdRef.current === refreshId) activeRefreshIdRef.current = null;
+    }
   }, [invalidatePortfolioRefresh, runRefreshCommand]);
 
   const completeSetup = useCallback(async () => {
@@ -869,6 +925,7 @@ function WalletApplication({
           onRefresh={() => void refreshPortfolio()}
           onSign={signTransaction}
           onSaveSettings={saveWalletSettings}
+          portfolioRefresh={{ minutes: portfolioRefreshMinutes, save: savePortfolioRefreshMinutes }}
           onSaveContact={saveContact}
           onDeleteContact={deleteContact}
           runCctp={runCctp}
@@ -1416,6 +1473,7 @@ function WalletShell({
   onRefresh,
   onSign,
   onSaveSettings,
+  portfolioRefresh,
   onSaveContact,
   onDeleteContact,
   runCctp,
@@ -1441,6 +1499,7 @@ function WalletShell({
   onSaveSettings: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<WalletSession | null>;
+  portfolioRefresh: PortfolioRefreshPreference;
   onSaveContact: (contact: ContactInput) => Promise<boolean>;
   onDeleteContact: (id: string, skipConfirmation: boolean) => Promise<boolean>;
   runCctp: CctpRunner;
@@ -1570,6 +1629,7 @@ function WalletShell({
             onCancelSignedTransaction={onCancelSignedTransaction}
             onSign={onSign}
             onSaveSettings={onSaveSettings}
+            portfolioRefresh={portfolioRefresh}
             onSettingsDirtyChange={onSettingsDirtyChange}
             onSaveContact={onSaveContact}
             onDeleteContact={onDeleteContact}
@@ -1634,6 +1694,7 @@ function WalletView({
   onCancelSignedTransaction,
   onSign,
   onSaveSettings,
+  portfolioRefresh,
   onSettingsDirtyChange,
   onSaveContact,
   onDeleteContact,
@@ -1659,6 +1720,7 @@ function WalletView({
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<WalletSession | null>;
   onSettingsDirtyChange: (dirty: boolean) => void;
+  portfolioRefresh: PortfolioRefreshPreference;
   onSaveContact: (contact: ContactInput) => Promise<boolean>;
   onDeleteContact: (id: string, skipConfirmation: boolean) => Promise<boolean>;
   runCctp: CctpRunner;
@@ -1753,6 +1815,7 @@ function WalletView({
         colorScheme={colorScheme}
         onDirtyChange={onSettingsDirtyChange}
         onSave={onSaveSettings}
+        portfolioRefresh={portfolioRefresh}
         setColorScheme={setColorScheme}
         wallet={wallet}
       />
@@ -3553,6 +3616,7 @@ function SettingsView({
   colorScheme,
   onDirtyChange,
   onSave,
+  portfolioRefresh,
   setColorScheme,
   wallet,
 }: {
@@ -3564,6 +3628,7 @@ function SettingsView({
   onSave: (
     settings: Parameters<typeof walletApi.updateWalletSettings>[0],
   ) => Promise<WalletSession | null>;
+  portfolioRefresh: PortfolioRefreshPreference;
   setColorScheme: (scheme: ColorScheme) => void;
   wallet: Extract<WalletState, { status: "unlocked" }>;
 }) {
@@ -3573,6 +3638,7 @@ function SettingsView({
   const [useCryptoSymbols, setUseCryptoSymbols] = useState(wallet.useCryptoSymbols);
   const [hideBelowUsd, setHideBelowUsd] = useState(String(wallet.hideBelowUsd));
   const [groupAssetsByChain, setGroupAssetsByChain] = useState(wallet.groupAssetsByChain);
+  const [refreshMinutes, setRefreshMinutes] = useState(portfolioRefresh.minutes);
   const [credentialsDirty, setCredentialsDirty] = useState(false);
   const hideBelowParsed = Number(hideBelowUsd);
   const hideBelowValid =
@@ -3585,6 +3651,7 @@ function SettingsView({
     !hideBelowValid ||
     hideBelowParsed !== wallet.hideBelowUsd ||
     groupAssetsByChain !== wallet.groupAssetsByChain ||
+    refreshMinutes !== portfolioRefresh.minutes ||
     credentialsDirty;
   useLayoutEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
@@ -3599,6 +3666,9 @@ function SettingsView({
       hideBelowUsd: hideBelowParsed,
       groupAssetsByChain,
     });
+    if (session && refreshMinutes !== portfolioRefresh.minutes) {
+      portfolioRefresh.save(refreshMinutes);
+    }
     if (session?.wallet_name != null) {
       const savedName = session.wallet_name;
       setName((current) => (current === name ? savedName : current));
@@ -3634,6 +3704,15 @@ function SettingsView({
               value: option.value,
             }))}
             value={autoLockTimeoutSecs === null ? "0" : String(autoLockTimeoutSecs)}
+          />
+          <CdsSelect
+            label="Balance auto-refresh"
+            onChange={(value) => {
+              const option = PORTFOLIO_REFRESH_OPTIONS.find((option) => option.value === value);
+              if (option) setRefreshMinutes(option.value);
+            }}
+            options={PORTFOLIO_REFRESH_OPTIONS}
+            value={refreshMinutes}
           />
           <CdsSelect
             label="Display currency"
