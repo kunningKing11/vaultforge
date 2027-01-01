@@ -6,6 +6,7 @@ describe("slippage percentage", () => {
   test("converts presets and custom decimals into exact basis points", () => {
     for (const [percent, bps] of [
       ["0", 0],
+      [".05", 5],
       ["0.1", 10],
       ["0.2", 20],
       ["0.5", 50],
@@ -29,6 +30,7 @@ describe("slippage percentage", () => {
       "0x10",
       "1,5",
       "1.",
+      ".",
     ]) {
       expect(() => slippageBasisPoints(percent)).toThrow();
     }

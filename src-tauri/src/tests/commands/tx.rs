@@ -1049,6 +1049,14 @@ fn token_send_persists_review_and_unknown_submission_and_rejects_resubmission() 
         TransactionStatus::SubmissionUnknown
     );
     assert!(super::is_unresolved_send(operation, "solana", "SolFrom"));
+    let mut bitcoin = operation.clone();
+    bitcoin.kind = crate::operations::OperationKind::Send;
+    bitcoin.source_asset.network = "bitcoin".into();
+    assert!(super::is_unresolved_send(
+        &bitcoin,
+        "bitcoin",
+        "another address"
+    ));
     let mut legacy = serde_json::to_value(operation).unwrap();
     legacy.as_object_mut().unwrap().remove("solana_token_send");
     let legacy: crate::operations::Operation = serde_json::from_value(legacy).unwrap();

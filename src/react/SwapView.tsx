@@ -1,6 +1,6 @@
 import { HStack, VStack } from "@coinbase/cds-web/layout";
 import { Text } from "@coinbase/cds-web/typography";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type {
   Asset,
@@ -10,7 +10,9 @@ import type {
   NetworkId,
   WalletSession,
 } from "../types";
+import { walletApi } from "../walletApi";
 import { BridgeView, type CctpRunner } from "./BridgeView";
+import { GumTracking } from "./GumRoutes";
 import { ShortcutButton } from "./shortcuts";
 import { UniswapView } from "./UniswapView";
 import type { UniswapController } from "./useUniswap";
@@ -40,6 +42,24 @@ export function SwapView({
   onSession: (session: WalletSession) => void;
   refreshPortfolio: () => Promise<void>;
 }) {
+  const [gumIds, setGumIds] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    void walletApi
+      .gumRecent()
+      .then((ids) => {
+        if (active) setGumIds((current) => Array.from(new Set([...current, ...ids])));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+  const gumExecution = {
+    run,
+    onSession,
+    track: (id: string) => setGumIds((current) => [id, ...current.filter((item) => item !== id)]),
+  };
   const [mode, setMode] = useState<SwapMode>("uniswap");
   const [cctpPreset, setCctpPreset] = useState<CctpSwapQuote | null>(null);
   const [composition, setComposition] = useState<CctpComposition | null>(null);
@@ -81,7 +101,11 @@ export function SwapView({
         </HStack>
       )}
       <VStack display={mode === "uniswap" ? "flex" : "none"}>
+        {gumIds.map((id) => (
+          <GumTracking key={id} id={id} disabled={busy} execution={gumExecution} />
+        ))}
         <UniswapView
+          gumExecution={gumExecution}
           assets={assets}
           enabledNetworks={enabledNetworks}
           useCryptoSymbols={useCryptoSymbols}

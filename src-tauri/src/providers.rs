@@ -316,7 +316,9 @@ async fn refresh_bitcoin_account_asset(
         return Err("Bitcoin account does not match the wallet receive address".to_string());
     }
 
-    let refreshed_account = scan_bitcoin_account(client, cached_account.account()).await?;
+    let mut refreshed_account = scan_bitcoin_account(client, cached_account.account()).await?;
+    // The balances stand on their own, so a failed read only leaves no cache.
+    let _ = refreshed_account.load_outputs(client).await;
     let balance = refreshed_account.total_balance()?.to_string();
     let asset = Asset {
         solana_token: None,

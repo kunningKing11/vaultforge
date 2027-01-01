@@ -11,7 +11,8 @@ use crate::address::bitcoin::parse_address;
 use crate::derivation::{
     BitcoinAccount, BitcoinDerivedAddress, BitcoinKeyOrigin, secp256k1_private_key_from_mnemonic,
 };
-use crate::providers::bitcoin::BitcoinUtxo;
+use crate::providers::bitcoin::{BITCOIN_SCAN_MAX_INDEX, BitcoinUtxo};
+use crate::utxo::covering_count;
 
 const BITCOIN_P2WPKH_DUST_SATS: u64 = 294;
 const BITCOIN_P2WPKH_INPUT_MAX_WITNESS_BYTES: u64 = 109;
@@ -131,16 +132,10 @@ pub(crate) fn bitcoin_min_utxo_count(
     amount: u64,
     fee_rate_sat_vb: u64,
 ) -> Result<usize, String> {
-    let mut total = 0u64;
-    for (index, utxo) in spendable.iter().enumerate() {
-        total = total
-            .checked_add(utxo.value)
-            .ok_or_else(|| "Bitcoin selected value overflowed".to_string())?;
-        if bitcoin_selection_terms(index + 1, total, amount, fee_rate_sat_vb).is_some() {
-            return Ok(index + 1);
-        }
-    }
-    Err("Insufficient BTC balance for amount plus fee".to_string())
+    covering_count(spendable, |count, total| {
+        bitcoin_selection_terms(count, total, amount, fee_rate_sat_vb).is_some()
+    })?
+    .ok_or_else(|| "Insufficient BTC balance for amount plus fee".to_string())
 }
 
 /// Picks an input count between the required minimum and every spendable UTXO:
@@ -381,6 +376,55 @@ pub(crate) fn bitcoin_signed_transfer(
             .and_then(|balance| balance.checked_sub(fee_sats))
             .ok_or_else(|| "Bitcoin post-transaction balance underflowed".to_string())?,
     })
+}
+
+/// Signs every input of a checked PSBT with the key of the wallet address `from`.
+/// Returns the transaction ID and the signed, unfinalized PSBT in base64.
+pub(crate) fn sign_psbt(
+    mnemonic: &str,
+    bip39_passphrase: &str,
+    from: &str,
+    psbt: &bitcoin::psbt::Psbt,
+) -> Result<(String, String), String> {
+    let account = BitcoinAccount::from_mnemonic(mnemonic, bip39_passphrase)?;
+    let owner = account.find_address(from, BITCOIN_SCAN_MAX_INDEX)?;
+    let context = bitcoin_signing_context(mnemonic, bip39_passphrase, &owner)?;
+    let public_key = bitcoin::PublicKey::from_slice(&context.public_key)
+        .map_err(|_| "Invalid Bitcoin public key".to_string())?;
+    let secp = Secp256k1::new();
+    let mut signed = psbt.clone();
+    let mut cache = bitcoin::sighash::SighashCache::new(&psbt.unsigned_tx);
+    for (index, input) in signed.inputs.iter_mut().enumerate() {
+        let utxo = input
+            .witness_utxo
+            .as_ref()
+            .filter(|utxo| utxo.script_pubkey == context.script_pubkey)
+            .ok_or_else(|| "Bitcoin input does not belong to this wallet".to_string())?;
+        let hash = cache
+            .p2wpkh_signature_hash(
+                index,
+                &utxo.script_pubkey,
+                utxo.value,
+                EcdsaSighashType::All,
+            )
+            .map_err(|_| "Bitcoin signature hash failed".to_string())?;
+        let signature = secp.sign_ecdsa(
+            &Message::from_digest(hash.to_byte_array()),
+            &context.signing_key,
+        );
+        input.partial_sigs.insert(
+            public_key,
+            bitcoin::ecdsa::Signature {
+                signature,
+                sighash_type: EcdsaSighashType::All,
+            },
+        );
+    }
+    use base64::Engine;
+    Ok((
+        psbt.unsigned_tx.compute_txid().to_string(),
+        base64::engine::general_purpose::STANDARD.encode(signed.serialize()),
+    ))
 }
 
 fn bitcoin_signing_context(

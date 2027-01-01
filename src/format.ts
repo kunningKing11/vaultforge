@@ -1,7 +1,7 @@
 import type { FiatCurrency } from "./types";
 
 export function toWei(amount: string, decimals: number): string {
-  if (!/^\d+(?:\.\d+)?$/.test(amount)) {
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(amount)) {
     throw new Error("Enter a valid decimal amount.");
   }
   const [intPart, fractional = ""] = amount.split(".");
@@ -20,6 +20,18 @@ export function formatWei(wei: string, decimals: number, displayDecimals = 6): s
   const fracPart = padded.slice(padded.length - decimals).replace(/0+$/, "") || "0";
   if (displayDecimals === 0) return intPart;
   return `${intPart}.${fracPart.slice(0, displayDecimals)}`;
+}
+
+/**
+ * Shortens an amount for display: six decimals, or four significant digits when
+ * it is smaller than that shows. Always rounds down, so it never overstates.
+ */
+export function shortCrypto(baseUnits: string, decimals: number): string {
+  const [whole, fraction = ""] = formatWei(baseUnits, decimals, decimals).split(".");
+  const firstDigit = fraction.search(/[1-9]/);
+  const places = whole === "0" && firstDigit > 2 ? firstDigit + 4 : 6;
+  const shown = fraction.slice(0, places).replace(/0+$/, "");
+  return shown ? `${whole}.${shown}` : whole;
 }
 
 export function weiToNumber(wei: string, decimals: number): number {

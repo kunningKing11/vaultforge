@@ -38,6 +38,8 @@ pub(crate) struct Operation {
     pub(crate) symbol: Option<String>,
     #[serde(default)]
     pub(crate) note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) gum: Option<crate::commands::gum::Funding>,
     #[serde(default)]
     pub(crate) required_source_finality: Finality,
     #[serde(default)]
@@ -308,6 +310,7 @@ pub(crate) fn create_operation(
         deployment: Some(transfer.route.identity()?),
         swap: None,
         solana_token_send: None,
+        gum: None,
         created_at: now.clone(),
         updated_at: now,
         last_error: None,
@@ -345,6 +348,7 @@ pub(crate) fn create_send_operation(
         deployment: None,
         swap: None,
         solana_token_send: None,
+        gum: None,
         created_at: now.clone(),
         updated_at: now,
         last_error: None,
@@ -925,6 +929,7 @@ fn send_operation_activity(operation: &Operation) -> Activity {
         None if attempt.is_some_and(|attempt| attempt.status == TransactionStatus::Failed) => {
             "failed".to_string()
         }
+        None if operation.gum.as_ref().is_some_and(|gum| gum.unsent()) => "failed".to_string(),
         None => "pending".to_string(),
     };
     let subtitle = match operation.note.as_deref() {

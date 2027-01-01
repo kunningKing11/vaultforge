@@ -19,6 +19,9 @@ use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 use std::sync::Mutex;
 
+/// Solana's own endpoint cannot simulate several transactions together.
+const BUNDLE_RPC: &str = "https://solana-rpc.publicnode.com";
+
 pub(crate) trait SolanaRpc {
     fn execute_jupiter(
         &self,
@@ -45,9 +48,14 @@ impl SolanaRpc for reqwest::Client {
 
     async fn swap_rpc(&self, method: &str, params: Value) -> Result<Value, String> {
         let config = crate::registry::network_by_id("solana").ok_or("Solana network missing")?;
+        let url = if method == "simulateBundle" {
+            BUNDLE_RPC
+        } else {
+            config.rpc_url()?
+        };
         let response = rpc_post(
             self,
-            config.rpc_url()?,
+            url,
             &json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
         )
         .await?;

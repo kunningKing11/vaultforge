@@ -30,6 +30,7 @@ mod tests;
 mod tx;
 mod uniswap;
 mod uniswap_config;
+mod utxo;
 mod validation;
 mod webview;
 
@@ -68,12 +69,18 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|error| format!("failed to resolve app data directory: {error}"))?
                 .join("wallet.json");
+            app.manage(commands::gum::GumState::default());
             app.manage(ProviderClients::new()?);
             app.manage(Mutex::new(AppState::from_storage(storage_path)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::update::updater_target,
+            commands::gum::gum_recent,
+            commands::gum::gum_routes,
+            commands::gum::gum_order,
+            commands::gum::gum_status,
+            commands::gum::gum_execute,
             commands::wallet::get_wallet,
             commands::wallet::generate_mnemonic_cmd,
             commands::market::refresh_portfolio,

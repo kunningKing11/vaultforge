@@ -8,7 +8,7 @@ use solana_message::Message;
 use solana_pubkey::Pubkey;
 use solana_signer::Signer;
 use solana_system_interface::instruction as system_instruction;
-use solana_transaction::Transaction;
+use solana_transaction::{Transaction, versioned::VersionedTransaction};
 use spl_associated_token_account_interface::address::get_associated_token_address;
 #[cfg(test)]
 use spl_associated_token_account_interface::instruction::create_associated_token_account_idempotent;
@@ -64,6 +64,35 @@ pub(crate) struct SolanaTokenTransferDraft<'a> {
 fn solana_keypair_from_mnemonic(mnemonic: &str, bip39_passphrase: &str) -> Result<Keypair, String> {
     let secret = solana_secret_key_from_mnemonic(mnemonic, bip39_passphrase)?;
     keypair_from_seed(&secret).map_err(|_| "Failed to create Solana keypair".to_string())
+}
+
+/// Adds the fee payer's signature to a checked provider transaction, keeping
+/// its message and any co-signatures. Returns the signature and encoded bytes.
+pub(crate) fn sign_first_signature(
+    mnemonic: &str,
+    bip39_passphrase: &str,
+    from: &str,
+    transaction: &VersionedTransaction,
+) -> Result<(String, String), String> {
+    let keypair = solana_keypair_from_mnemonic(mnemonic, bip39_passphrase)?;
+    if keypair.pubkey() != parse_pubkey(from, "from")?
+        || transaction.message.static_account_keys().first() != Some(&keypair.pubkey())
+    {
+        return Err("Solana signing key does not match from address".to_string());
+    }
+    let mut signed = transaction.clone();
+    let slot = signed
+        .signatures
+        .first_mut()
+        .ok_or("Solana transaction missing signature")?;
+    *slot = keypair.sign_message(&transaction.message.serialize());
+    let signature = slot.to_string();
+    let raw = wincode::serialize(&signed)
+        .map_err(|_| "Failed to serialize Solana transaction".to_string())?;
+    Ok((
+        signature,
+        base64::engine::general_purpose::STANDARD.encode(raw),
+    ))
 }
 
 pub(crate) fn sign_solana_transfer_with_blockhash(
@@ -256,7 +285,7 @@ pub(crate) fn solana_associated_token_address(owner: &str, mint: &str) -> Result
     Ok(get_associated_token_address(&owner_pubkey, &mint_pubkey).to_string())
 }
 
-fn native_transfer_instructions(
+pub(crate) fn native_transfer_instructions(
     from: &str,
     to: &str,
     lamports: u64,

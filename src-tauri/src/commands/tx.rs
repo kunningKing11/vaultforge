@@ -42,6 +42,7 @@ use crate::tx::solana::{
 use crate::tx::tron::{sign_tron_token_transfer, sign_tron_transfer};
 use crate::tx::tx_status::{Execution, Finality, TxStatus};
 use crate::tx::xrpl::{required_xrpl_reserve_drops, sign_xrpl_payment};
+use crate::utxo::UtxoOrder;
 use crate::validation::{validate_address_for_network, validate_transfer};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -133,12 +134,15 @@ pub(crate) fn ensure_token_balance_covers_amount(
 
 /// An unresolved send is a signed or broadcast attempt without finalized
 /// evidence; it must be reconciled before another send can be authorized.
-fn is_unresolved_send(operation: &Operation, network: &str, from: &str) -> bool {
+pub(crate) fn is_unresolved_send(operation: &Operation, network: &str, from: &str) -> bool {
     (operation.kind == OperationKind::Send
         || (network == "solana" && operation.kind == OperationKind::Swap))
         && !crate::uniswap::local_swap_confirmed(operation)
         && operation.source_asset.network == network
-        && (if network == "solana" {
+        && (if network == "bitcoin" {
+            // One wallet spends from many addresses, so any of them counts.
+            true
+        } else if network == "solana" {
             operation.sender == from
         } else {
             operation.sender.eq_ignore_ascii_case(from)
@@ -160,10 +164,20 @@ fn is_unresolved_send(operation: &Operation, network: &str, from: &str) -> bool 
 /// first broadcast, returning the operation id and the bytes to broadcast.
 /// Unsupported routes are left to the broadcast match to reject without
 /// leaving a stuck record.
+#[cfg(test)]
 fn prepare_durable_send(
     state: &Mutex<AppState>,
     signed: &SignedTransaction,
     generation: Option<u64>,
+) -> Result<Option<(String, String)>, String> {
+    prepare_send_with_context(state, signed, generation, None)
+}
+
+fn prepare_send_with_context(
+    state: &Mutex<AppState>,
+    signed: &SignedTransaction,
+    generation: Option<u64>,
+    gum: Option<super::gum::Funding>,
 ) -> Result<Option<(String, String)>, String> {
     if let Some(generation) = generation {
         let guard = state.lock().map_err(|_| "State lock failed")?;
@@ -229,6 +243,16 @@ fn prepare_durable_send(
         signed.symbol.clone(),
         signed.note.trim().to_string(),
     );
+    if let Some(ref funding) = gum {
+        if wallet.operations.iter().any(|op| {
+            op.gum
+                .as_ref()
+                .is_some_and(|existing| existing.id == funding.id)
+        }) {
+            return Err("GUM order already funded. Check its status.".into());
+        }
+    }
+    operation.gum = gum;
     operation.solana_token_send = signed.solana_token_send.clone();
     operation.attempts.push(TransactionAttempt {
         step: TransactionStep::Send,
@@ -411,6 +435,37 @@ pub(crate) async fn sign_transaction(
     destination_tag: Option<u32>,
     utxo_count: Option<u32>,
 ) -> Result<SignedTransaction, String> {
+    sign_ordered(
+        state,
+        clients,
+        to,
+        symbol,
+        network,
+        token_address,
+        amount,
+        note,
+        destination_tag,
+        utxo_count,
+        UtxoOrder::LargestFirst,
+    )
+    .await
+}
+
+/// Signs a transfer, choosing how its inputs are picked on UTXO chains.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn sign_ordered(
+    state: State<'_, Mutex<AppState>>,
+    clients: State<'_, ProviderClients>,
+    to: String,
+    symbol: String,
+    network: String,
+    token_address: Option<String>,
+    amount: String,
+    note: String,
+    destination_tag: Option<u32>,
+    utxo_count: Option<u32>,
+    order: UtxoOrder,
+) -> Result<SignedTransaction, String> {
     validate_unlocked(&state)?;
 
     let (mnemonic, bip39_passphrase, addresses, assets, bitcoin_account, generation) = {
@@ -479,6 +534,7 @@ pub(crate) async fn sign_transaction(
                 amount_sats,
                 bitcoin_account,
                 utxo_count,
+                order,
             )
             .await?;
 
@@ -952,7 +1008,6 @@ pub(crate) async fn preview_bitcoin_send(
             .bitcoin_account
             .as_ref()
             .ok_or_else(|| "Bitcoin account discovery is unavailable".to_string())?
-            .account()
             .clone();
         (
             account,
@@ -1015,10 +1070,7 @@ pub(crate) async fn preview_max_transfer(
         }
         (
             wallet.addresses.clone(),
-            state
-                .bitcoin_account
-                .as_ref()
-                .map(|account| account.account().clone()),
+            state.bitcoin_account.clone(),
             state.bitcoin_preview.clone(),
             state.wallet_generation,
         )
@@ -1229,6 +1281,15 @@ pub(crate) async fn send_transaction(
     clients: State<'_, ProviderClients>,
     signed: SignedTransaction,
 ) -> Result<WalletSession, String> {
+    send_with_context(state, clients, signed, None).await
+}
+
+pub(crate) async fn send_with_context(
+    state: State<'_, Mutex<AppState>>,
+    clients: State<'_, ProviderClients>,
+    signed: SignedTransaction,
+    context: Option<(u64, super::gum::Funding)>,
+) -> Result<WalletSession, String> {
     validate_unlocked(&state)?;
 
     let generation = {
@@ -1267,7 +1328,18 @@ pub(crate) async fn send_transaction(
         .tx_hash
         .clone()
         .ok_or_else(|| "Signed transaction is missing a hash".to_string())?;
-    let durable = prepare_durable_send(&state, &signed, Some(generation))?;
+    if context
+        .as_ref()
+        .is_some_and(|(expected, _)| *expected != generation)
+    {
+        return Err("Wallet changed before GUM funding".into());
+    }
+    let durable = prepare_send_with_context(
+        &state,
+        &signed,
+        Some(generation),
+        context.map(|(_, funding)| funding),
+    )?;
     let mut raw_tx = signed
         .raw_tx
         .clone()
@@ -1290,7 +1362,7 @@ pub(crate) async fn send_transaction(
             if let Ok(mut state) = state.lock()
                 && state.can_commit_refresh(generation)
             {
-                state.bitcoin_preview = std::sync::Arc::default();
+                state.forget_bitcoin_outputs();
             }
             result
         }

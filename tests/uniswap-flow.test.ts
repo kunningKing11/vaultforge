@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test";
 
 import {
   canSubmitFromQuote,
+  matchesCctpComposition,
   nativeSwapToken,
   quoteProvider,
   selectComparedQuote,
   selectSwapToSync,
+  swapTokenKey,
 } from "../src/react/uniswapFlow";
-import type { UniswapPreparedStep, UniswapQuote } from "../src/types";
+import type { CctpComposition, UniswapPreparedStep, UniswapQuote } from "../src/types";
 
 const quote: UniswapQuote = {
   destination_network: "base",
@@ -39,6 +41,66 @@ const prepared: UniswapPreparedStep = {
   network: "base",
   max_native_fee: "42000",
 };
+
+describe("Circle CCTP route selection", () => {
+  const bridge: CctpComposition["bridge"] = {
+    source: "base",
+    destination: "solana",
+    source_usdc: "0xusdc",
+    destination_usdc: "UsdcMint",
+    amount_base_units: "980000",
+    recipient: "recipient",
+  };
+
+  test("matches bridge-first routes against the original cross-chain selection", () => {
+    const composition: CctpComposition = {
+      order: "bridge_then_swap",
+      bridge,
+      swap_network: "solana",
+      token_in: bridge.destination_usdc,
+      token_out: nativeSwapToken("solana"),
+      amount_base_units: "980000",
+      slippage_bps: 50,
+      expected_usdc: null,
+    };
+    const from = swapTokenKey("base", "0xUSDC");
+    const to = swapTokenKey("solana", composition.token_out);
+    expect(matchesCctpComposition(composition, from, to, "980000")).toBe(true);
+    expect(
+      matchesCctpComposition(
+        composition,
+        from,
+        swapTokenKey("base", nativeSwapToken("base")),
+        "980000",
+      ),
+    ).toBe(false);
+  });
+
+  test("matches swap-first routes by source units and preserves the Solana mint identity", () => {
+    const composition: CctpComposition = {
+      order: "swap_then_bridge",
+      bridge,
+      swap_network: "base",
+      token_in: nativeSwapToken("base"),
+      token_out: bridge.source_usdc,
+      amount_base_units: "1000000000000000",
+      slippage_bps: 50,
+      expected_usdc: "990000",
+    };
+    const from = swapTokenKey("base", composition.token_in);
+    const to = swapTokenKey("solana", bridge.destination_usdc);
+    expect(matchesCctpComposition(composition, from, to, composition.amount_base_units)).toBe(true);
+    expect(matchesCctpComposition(composition, from, to, bridge.amount_base_units)).toBe(false);
+    expect(
+      matchesCctpComposition(
+        composition,
+        from,
+        swapTokenKey("solana", "usdcmint"),
+        composition.amount_base_units,
+      ),
+    ).toBe(false);
+  });
+});
 
 describe("Uniswap fee consent", () => {
   test("allows the reviewed step within its exact integer budget", () => {

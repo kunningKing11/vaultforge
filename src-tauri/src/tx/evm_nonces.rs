@@ -191,7 +191,12 @@ impl EvmNonceManager {
                 continue;
             };
             for attempt in &operation.attempts {
-                if attempt.step != crate::operations::TransactionStep::Send {
+                // GUM orders may approve a token before the send.
+                if !matches!(
+                    attempt.step,
+                    crate::operations::TransactionStep::Send
+                        | crate::operations::TransactionStep::Approval
+                ) {
                     continue;
                 }
                 let resolved = attempt.tx_status.as_ref().is_some_and(|status| {

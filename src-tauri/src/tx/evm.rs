@@ -3,7 +3,7 @@ use sha3::{Digest, Keccak256};
 
 use crate::address::evm::validate_address;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct EvmCall {
     pub(crate) to: String,
     pub(crate) value: u128,
