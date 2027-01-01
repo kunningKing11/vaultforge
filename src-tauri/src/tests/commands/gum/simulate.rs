@@ -59,7 +59,8 @@ fn token_data(mint: &str, owner: &str, amount: u64, delegate: bool) -> Value {
     data[64..72].copy_from_slice(&amount.to_le_bytes());
     data[72] = u8::from(delegate);
     data[108] = 1;
-    json!({"owner":TOKEN_PROGRAMS[0],"lamports":2_039_280,"data":[STANDARD.encode(data),"base64"]})
+    let wrapped = if mint == WRAPPED_SOL { amount } else { 0 };
+    json!({"owner":TOKEN_PROGRAMS[0],"lamports":2_039_280 + wrapped,"data":[STANDARD.encode(data),"base64"]})
 }
 
 fn sol(lamports: u64) -> Value {
@@ -294,16 +295,6 @@ impl SolanaRpc for Chain {
                     .collect();
                 json!({"value":list})
             }
-            "getFeeForMessage" => json!({"value":5000}),
-            "simulateTransaction" => {
-                let after = &self.bundle["value"]["transactionResults"][1]["postExecutionAccounts"];
-                let names = params[1]["accounts"]["addresses"].as_array().unwrap();
-                let list: Vec<&Value> = names
-                    .iter()
-                    .map(|name| &after[ROUTE_KEYS.iter().position(|key| name == key).unwrap()])
-                    .collect();
-                json!({"value":{"err":null,"accounts":list}})
-            }
             "simulateBundle" => {
                 // Accounts come back in the order they were asked for.
                 let names = params[1]["preExecutionAccountsConfigs"][0]["addresses"]
@@ -491,9 +482,9 @@ fn solana_failed_or_stale_bundles_are_refused() {
 #[test]
 fn solana_landed_transactions_count_toward_the_reviewed_amount() {
     let (transfer, transaction, raw) = route();
-    let balance = |mint: &str, owner: &str, amount: u64| json!({"mint":mint,"owner":owner,"uiTokenAmount":{"amount":amount.to_string()}});
+    let balance = |mint: &str, owner: &str, amount: u64| json!({"accountIndex":if mint == MINT { 1 } else { 2 },"mint":mint,"owner":owner,"uiTokenAmount":{"amount":amount.to_string()}});
     let proof = json!({"slot":9,"transaction":{"signatures":["sig"],"message":{"accountKeys":[{"pubkey":SOL}]}},
-        "meta":{"err":null,"fee":5000,"preBalances":[1_000_000],"postBalances":[995_000],
+        "meta":{"err":null,"fee":5000,"preBalances":[1_000_000,9,0],"postBalances":[995_000,9,9],
             "preTokenBalances":[balance(MINT, SOL, 130), balance(MINT, MIDDLE, 9)],
             "postTokenBalances":[balance(MINT, SOL, 30), balance(MIDDLE, SOL, 90)]}});
     let mut landed = Landed::default();
@@ -505,19 +496,11 @@ fn solana_landed_transactions_count_toward_the_reviewed_amount() {
     let run = |after: [Value; 4]| {
         let start = route_accounts(995_000, 30, 90, 0);
         let chain = Chain {
-            bundle: bundle(&[start.clone(), start.clone(), after]),
+            bundle: bundle(&[start.clone(), after]),
             accounts: start,
             calls: Default::default(),
         };
-        let result = simulated(&chain, &transfer, &landed, &queue, 0);
-        assert!(
-            !chain
-                .calls
-                .lock()
-                .unwrap()
-                .contains(&"simulateBundle".into())
-        );
-        result
+        simulated(&chain, &transfer, &landed, &queue, 0)
     };
     assert_eq!(run(route_accounts(990_000, 30, 0, 50)), Ok((5000, 5000)));
     // The first transaction already used the whole reviewed amount.
@@ -548,6 +531,58 @@ fn solana_same_chain_output_must_reach_the_minimum() {
     };
     assert_eq!(check(50).unwrap(), 5000);
     assert!(check(49).is_err());
+}
+
+#[test]
+fn solana_single_transactions_use_balances_from_the_same_simulation() {
+    let (transfer, transaction, raw) = route();
+    let chain = Chain {
+        // The separate account read is older and misses 20 incoming tokens.
+        accounts: route_accounts(1_000_000, 100, 0, 0),
+        bundle: bundle(&[
+            route_accounts(1_000_000, 120, 0, 0),
+            route_accounts(995_000, 0, 0, 50),
+        ]),
+        calls: Default::default(),
+    };
+    let queue = [(&transaction, raw.as_str())];
+    let error = simulated(&chain, &transfer, &Landed::default(), &queue, 0).unwrap_err();
+    assert!(error.contains("more than the reviewed amount"));
+}
+
+#[test]
+fn solana_token_accounts_cannot_leak_allowance_or_rent() {
+    let (transfer, _, _) = route();
+    let keys = vec![SOL.to_string(), "spare".into()];
+    let approved = |amount: u64| {
+        let mut account = token_data(MIDDLE, SOL, 7, true);
+        let mut data = STANDARD
+            .decode(account["data"][0].as_str().unwrap())
+            .unwrap();
+        data[121..129].copy_from_slice(&amount.to_le_bytes());
+        account["data"][0] = json!(STANDARD.encode(data));
+        account
+    };
+    let check = |before: Value, after: Value, lamports: u64| {
+        check_solana_accounts(
+            &transfer,
+            &Landed::default(),
+            &keys,
+            &[sol(5_000_000), before],
+            &[sol(lamports), after],
+            5000,
+            false,
+        )
+    };
+    assert!(check(approved(5), approved(5), 4_995_000).is_ok());
+    assert!(check(approved(5), approved(4), 4_995_000).is_ok());
+    assert!(check(approved(5), approved(6), 4_995_000).is_err());
+    // Rent from a closed account is free only when it comes back to the wallet.
+    let empty = token_data(MINT, SOL, 0, false);
+    assert_eq!(check(empty.clone(), Value::Null, 7_034_280), Ok(5000));
+    assert_eq!(check(empty, Value::Null, 4_995_000), Ok(2_044_280));
+    assert_eq!(rent_change(WRAPPED_SOL, (150, 50), (100, 0)), 0);
+    assert_eq!(rent_change(WRAPPED_SOL, (150, 50), (0, 0)), -100);
 }
 
 #[test]

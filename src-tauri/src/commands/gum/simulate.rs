@@ -466,6 +466,7 @@ struct TokenAccount {
     owner: String,
     amount: u64,
     delegate: Option<Vec<u8>>,
+    delegated: u64,
     close_authority: Option<Vec<u8>>,
 }
 
@@ -486,13 +487,32 @@ fn token_state(value: &Value) -> Result<Option<TokenAccount>, String> {
     let option = |start: usize| {
         (data[start..start + 4] != [0; 4]).then(|| data[start + 4..start + 36].to_vec())
     };
+    let number = |start: usize| {
+        data[start..start + 8]
+            .try_into()
+            .map(u64::from_le_bytes)
+            .map_err(|_| "Invalid token account")
+    };
     Ok(Some(TokenAccount {
         mint: bs58::encode(&data[..32]).into_string(),
         owner: bs58::encode(&data[32..64]).into_string(),
-        amount: u64::from_le_bytes(data[64..72].try_into().map_err(|_| "Invalid balance")?),
+        amount: number(64)?,
         delegate: option(72),
+        delegated: number(121)?,
         close_authority: option(129),
     }))
+}
+
+const WRAPPED_SOL: &str = "So11111111111111111111111111111111111111112";
+
+/// SOL that a token account lost, such as rent paid out when it closes.
+/// Wrapped SOL is left out because it counts as a token.
+fn rent_change(mint: &str, before: (u64, u64), after: (u64, u64)) -> i128 {
+    let rent = |(lamports, tokens): (u64, u64)| {
+        let wrapped = if mint == WRAPPED_SOL { tokens } else { 0 };
+        i128::from(lamports) - i128::from(wrapped)
+    };
+    (rent(after) - rent(before)).min(0)
 }
 
 /// What an order's landed Solana transactions already did to the wallet.
@@ -520,6 +540,7 @@ impl Landed {
         self.native += i128::from(lamports("postBalances")?) - i128::from(lamports("preBalances")?);
         self.fee += u128::from(meta["fee"].as_u64().ok_or("Missing Solana fee")?);
         self.slot = self.slot.max(proof["slot"].as_u64().ok_or("Missing slot")?);
+        let mut owned = HashMap::<u64, (String, u64, u64)>::new();
         for (field, sign) in [("preTokenBalances", -1), ("postTokenBalances", 1)] {
             for entry in meta[field].as_array().ok_or("Missing token balances")? {
                 if entry["owner"].as_str().ok_or("Missing token owner")? != wallet {
@@ -531,7 +552,28 @@ impl Landed {
                     .ok_or("Invalid token balance")?;
                 let mint = entry["mint"].as_str().ok_or("Missing token mint")?;
                 *self.tokens.entry(mint.to_owned()).or_default() += sign * i128::from(units);
+                let index = entry["accountIndex"]
+                    .as_u64()
+                    .ok_or("Missing token account")?;
+                if sign < 0 {
+                    owned.insert(index, (mint.to_owned(), units, 0));
+                } else if let Some(account) = owned.get_mut(&index) {
+                    account.2 = units;
+                }
             }
+        }
+        for (index, (mint, before, after)) in owned {
+            let held = |field: &str| {
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|index| meta[field][index].as_u64())
+                    .ok_or("Missing SOL balance")
+            };
+            self.native += rent_change(
+                &mint,
+                (held("preBalances")?, before),
+                (held("postBalances")?, after),
+            );
         }
         Ok(())
     }
@@ -562,6 +604,7 @@ pub(super) fn check_solana_accounts(
     }
     let wallet = &transfer.sender;
     let mut lamports = None;
+    let mut rent = 0;
     let mut tokens = landed.tokens.clone();
     for ((key, before), after) in keys.iter().zip(before).zip(after) {
         if key == wallet {
@@ -581,12 +624,19 @@ pub(super) fn check_solana_accounts(
             }
             if let Some(new) = owned_after
                 && (new.mint != old.mint
-                    || (new.delegate.is_some() && new.delegate != old.delegate)
+                    || (new.delegate.is_some()
+                        && (new.delegate != old.delegate || new.delegated > old.delegated))
                     || (new.close_authority.is_some()
                         && new.close_authority != old.close_authority))
             {
                 return Err("This route would grant control of a token account".into());
             }
+            let held = |account: &Value| account["lamports"].as_u64().unwrap_or(0);
+            rent += rent_change(
+                &old.mint,
+                (held(before), old.amount),
+                (held(after), owned_after.map_or(0, |new| new.amount)),
+            );
         } else if owned_after.is_some_and(|a| a.delegate.is_some() || a.close_authority.is_some()) {
             return Err("This route would grant control of a token account".into());
         }
@@ -596,7 +646,7 @@ pub(super) fn check_solana_accounts(
             }
         }
     }
-    let lamports = lamports.ok_or("Your account is missing from the simulation")?;
+    let lamports = lamports.ok_or("Your account is missing from the simulation")? + rent;
     for (mint, change) in &tokens {
         let lost = u128::try_from(-change).unwrap_or(0);
         if Some(mint) == transfer.token.as_ref() {
@@ -659,7 +709,7 @@ pub(super) async fn solana(
         }
         used.push(own);
     }
-    let mut before = vec![];
+    let mut accounts = vec![];
     for chunk in keys.chunks(100) {
         let reply = client
             .swap_rpc(
@@ -668,7 +718,7 @@ pub(super) async fn solana(
                     "minContextSlot":landed.slot,"dataSlice":{"offset":0,"length":166}}]),
             )
             .await?;
-        before.extend(
+        accounts.extend(
             reply["value"]
                 .as_array()
                 .filter(|accounts| accounts.len() == chunk.len())
@@ -678,9 +728,9 @@ pub(super) async fn solana(
         );
     }
     // Programs cannot change, so only wallet, token, and missing accounts matter.
-    let (keys, before): (Vec<String>, Vec<Value>) = keys
+    let keys: Vec<String> = keys
         .into_iter()
-        .zip(before)
+        .zip(accounts)
         .filter(|(key, account)| {
             *key == transfer.sender
                 || account.is_null()
@@ -688,13 +738,9 @@ pub(super) async fn solana(
                     .as_str()
                     .is_some_and(|owner| TOKEN_PROGRAMS.contains(&owner))
         })
-        .unzip();
-    let (before, stages) = if let [(transaction, raw)] = queue {
-        let (after, fee) = simulate_one(client, landed, transaction, raw, &keys).await?;
-        (before, vec![(after, fee)])
-    } else {
-        simulate_bundle(client, landed, queue, &keys, &used).await?
-    };
+        .map(|(key, _)| key)
+        .collect();
+    let (before, stages) = simulate_bundle(client, landed, queue, &keys, &used).await?;
     let mut fees = 0u64;
     let mut costs = vec![landed.cost(transfer)];
     for (index, (after, fee)) in stages.iter().enumerate() {
@@ -710,40 +756,6 @@ pub(super) async fn solana(
         costs[signed + 1].saturating_sub(base),
         highest.saturating_sub(base),
     ))
-}
-
-async fn simulate_one(
-    client: &(impl SolanaRpc + Sync),
-    landed: &Landed,
-    transaction: &VersionedTransaction,
-    raw: &str,
-    keys: &[String],
-) -> Result<(Vec<Value>, u64), String> {
-    let message = STANDARD.encode(transaction.message.serialize());
-    let fee = client
-        .swap_rpc(
-            "getFeeForMessage",
-            json!([message,{"commitment":"confirmed"}]),
-        )
-        .await?["value"]
-        .as_u64()
-        .ok_or("Solana fee is unavailable")?;
-    let result = client
-        .swap_rpc(
-            "simulateTransaction",
-            json!([raw,{"encoding":"base64","sigVerify":false,"replaceRecentBlockhash":false,
-                "commitment":"confirmed","minContextSlot":landed.slot,
-                "accounts":{"encoding":"base64","addresses":keys}}]),
-        )
-        .await?;
-    let value = &result["value"];
-    if value.get("err") != Some(&Value::Null) {
-        return Err(REFUSED.into());
-    }
-    let after = value["accounts"]
-        .as_array()
-        .ok_or("The network returned an incomplete simulation")?;
-    Ok((after.clone(), fee))
 }
 
 type Stages = Vec<(Vec<Value>, u64)>;

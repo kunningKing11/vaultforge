@@ -78,6 +78,35 @@ fn solana_credit(
     Ok(total("postTokenBalances")?.saturating_sub(total("preTokenBalances")?))
 }
 
+/// Net BTC credit: outputs to the owner minus the owner's own inputs, so
+/// returned change is not counted as income.
+fn bitcoin_credit(tx: &Value, owner: &str) -> Result<u128, String> {
+    let sum = |outputs: Vec<&Value>| {
+        outputs
+            .into_iter()
+            .filter(|output| output["scriptpubkey_address"] == owner)
+            .try_fold(0u128, |total, output| {
+                let value = output["value"].as_u64().ok_or("Invalid Bitcoin output")?;
+                Ok::<_, String>(total + u128::from(value))
+            })
+    };
+    let outputs = tx["vout"].as_array().ok_or("Missing Bitcoin outputs")?;
+    let inputs = tx["vin"]
+        .as_array()
+        .ok_or("Missing Bitcoin inputs")?
+        .iter()
+        .map(|input| {
+            let spent = &input["prevout"];
+            if spent.is_object() {
+                Ok(spent)
+            } else {
+                Err("Missing Bitcoin input details".to_string())
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(sum(outputs.iter().collect())?.saturating_sub(sum(inputs)?))
+}
+
 const TRANSFER: &str = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
 /// Net TRX or TRC-20 credit proved by a solidified transaction and its receipt.
@@ -96,22 +125,37 @@ fn tron_credit(
     if token == "native" {
         let contract = &tx["raw_data"]["contract"][0];
         let transfer = &contract["parameter"]["value"];
-        let mut total = 0u128;
-        if contract["type"] == "TransferContract" && transfer["to_address"] == owner {
-            total += u128::from(transfer["amount"].as_u64().ok_or("Missing TRX amount")?);
+        let (mut total, mut spent) = (0u128, 0u128);
+        if contract["type"] == "TransferContract" {
+            let amount = u128::from(transfer["amount"].as_u64().ok_or("Missing TRX amount")?);
+            if transfer["to_address"] == owner {
+                total += amount;
+            }
+            if transfer["owner_address"] == owner {
+                spent += amount;
+            }
+        } else if transfer["owner_address"] == owner {
+            // Nodes leave out a call value of zero.
+            spent += u128::from(transfer["call_value"].as_u64().unwrap_or(0));
         }
         for inner in list(&info["internal_transactions"]) {
-            if inner["transferTo_address"] != owner || inner["rejected"] == true {
+            let (to, from) = (
+                inner["transferTo_address"] == owner,
+                inner["caller_address"] == owner,
+            );
+            if inner["rejected"] == true {
                 continue;
             }
             for value in list(&inner["callValueInfo"]) {
                 // Entries with a token ID are TRC-10 assets.
                 if value.get("tokenId").is_none() {
-                    total += u128::from(value["callValue"].as_u64().unwrap_or(0));
+                    let amount = u128::from(value["callValue"].as_u64().unwrap_or(0));
+                    total += if to { amount } else { 0 };
+                    spent += if from { amount } else { 0 };
                 }
             }
         }
-        return Ok(total);
+        return Ok(total.saturating_sub(spent));
     }
     let token = providers::tron::tron_address_to_hex(token)?;
     let (mut received, mut spent) = (0u128, 0u128);
@@ -163,6 +207,13 @@ fn direct_credit(
         .as_str()
         .is_some_and(|to| to.eq_ignore_ascii_case(owner))
     {
+        // Paying yourself is not a payout.
+        if tx["from"]
+            .as_str()
+            .is_none_or(|from| from.eq_ignore_ascii_case(owner))
+        {
+            return Ok(Some(0));
+        }
         return hex_units(&tx["value"]).map(Some);
     }
     Ok(None)
@@ -303,13 +354,7 @@ async fn credit(
             {
                 return Err("Bitcoin inclusion changed".into());
             }
-            let mut total = 0u128;
-            for output in tx["vout"].as_array().ok_or("Missing Bitcoin outputs")? {
-                if output["scriptpubkey_address"] == owner {
-                    total += u128::from(output["value"].as_u64().ok_or("Invalid Bitcoin output")?)
-                }
-            }
-            total
+            bitcoin_credit(&tx, owner)?
         }
         "tron" => {
             let read = |method: &str| {

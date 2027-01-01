@@ -35,8 +35,23 @@ fn order(status: &str) -> Value {
 }
 
 #[test]
+fn bitcoin_change_is_not_a_payout() {
+    let side = |address: &str, value: u64| json!({"scriptpubkey_address":address,"value":value});
+    let tx = |from: &str| json!({"vin":[{"prevout":side(from, 90)}],"vout":[side("owner", 70), side("other", 15)]});
+    assert_eq!(bitcoin_credit(&tx("router"), "owner"), Ok(70));
+    assert_eq!(bitcoin_credit(&tx("owner"), "owner"), Ok(0));
+    assert!(bitcoin_credit(&json!({"vin":[{"prevout":null}],"vout":[]}), "owner").is_err());
+}
+
+#[test]
 fn direct_native_payouts_need_the_canonical_transaction() {
-    let tx = json!({"hash":"0xAB","blockHash":"0xcd","to":"0xEF","value":"0x64"});
+    let tx = json!({"hash":"0xAB","blockHash":"0xcd","from":"0x02","to":"0xEF","value":"0x64"});
+    let mut own = tx.clone();
+    own["from"] = json!("0xef");
+    assert_eq!(
+        direct_credit(&own, "0xab", Some("0xcd"), "0xef"),
+        Ok(Some(0))
+    );
     let read = |hash, block, owner| direct_credit(&tx, hash, block, owner);
     assert_eq!(read("0xab", Some("0xcd"), "0xef"), Ok(Some(100)));
     assert_eq!(read("0xab", Some("0xcd"), "0x01"), Ok(None));
@@ -210,4 +225,19 @@ fn tron_credits_cover_tokens_and_contract_payouts() {
     assert_eq!(tron_credit(&tx, &info, "id", OWNER, TOKEN), Ok(50));
     assert_eq!(tron_credit(&tx, &info, "id", OWNER, "native"), Ok(30));
     assert!(tron_credit(&tx, &info, "other", OWNER, "native").is_err());
+    // TRX the owner put in is not income when it comes back.
+    let paid = |kind: &str, value: Value| json!({"txID":"id","raw_data":{"contract":[{"type":kind,"parameter":{"value":value}}]}});
+    let call = paid(
+        "TriggerSmartContract",
+        json!({"owner_address":owner,"call_value":12}),
+    );
+    assert_eq!(tron_credit(&call, &info, "id", OWNER, "native"), Ok(18));
+    let own = paid(
+        "TransferContract",
+        json!({"owner_address":owner,"to_address":owner,"amount":9}),
+    );
+    assert_eq!(
+        tron_credit(&own, &json!({"id":"id"}), "id", OWNER, "native"),
+        Ok(0)
+    );
 }
