@@ -397,6 +397,27 @@ fn simulated(
 }
 
 #[test]
+fn solana_closed_accounts_are_not_handed_over() {
+    let (transfer, transaction, raw) = route();
+    let run = |middle: u64, lamports: u64| {
+        let start = route_accounts(1_000_000, 100, middle, 0);
+        let mut end = route_accounts(lamports, 0, 0, 50);
+        // How a live node shows an account that was closed.
+        end[2] = sol(0);
+        let chain = Chain {
+            bundle: bundle(&[start.clone(), end]),
+            accounts: start,
+            calls: Default::default(),
+        };
+        let queue = [(&transaction, raw.as_str())];
+        simulated(&chain, &transfer, &Landed::default(), &queue, 0)
+    };
+    assert_eq!(run(0, 995_000 + 2_039_280), Ok((5000, 5000)));
+    // Closing an account that still held tokens is a loss.
+    assert!(run(9, 995_000 + 2_039_280).is_err());
+}
+
+#[test]
 fn solana_dependent_transactions_are_checked_as_one_order() {
     let (transfer, transaction, raw) = route();
     let queue = [(&transaction, raw.as_str()), (&transaction, raw.as_str())];
@@ -507,6 +528,55 @@ fn solana_landed_transactions_count_toward_the_reviewed_amount() {
     let error = run(route_accounts(990_000, 29, 0, 50)).unwrap_err();
     assert!(error.contains("more than the reviewed amount"));
     assert!(run(route_accounts(990_000, 30, 0, 49)).is_err());
+}
+
+#[test]
+fn solana_other_accounts_naming_the_wallet_cannot_change() {
+    let (transfer, transaction, raw) = route();
+    const STAKE: &str = "Stake11111111111111111111111111111111111111";
+    let account = |owner: &str, controller: &str, lamports: u64| {
+        let mut data = vec![0u8; 200];
+        data[44..76].copy_from_slice(&bs58::decode(controller).into_vec().unwrap());
+        json!({"owner":owner,"lamports":lamports,"data":[STANDARD.encode(data),"base64"]})
+    };
+    // One of the route's accounts is a stake account instead of a token account.
+    let run = |before: Value, after: Value| {
+        let mut start = route_accounts(1_000_000, 100, 0, 0);
+        let mut end = route_accounts(995_000, 0, 0, 50);
+        start[2] = before;
+        end[2] = after;
+        let chain = Chain {
+            bundle: bundle(&[start.clone(), end]),
+            accounts: start,
+            calls: Default::default(),
+        };
+        let queue = [(&transaction, raw.as_str())];
+        simulated(&chain, &transfer, &Landed::default(), &queue, 0)
+    };
+    let stake = account(STAKE, SOL, 900);
+    assert!(run(stake.clone(), stake.clone()).is_ok());
+    assert!(run(stake.clone(), account(STAKE, SOL, 901)).is_ok());
+    for after in [
+        account(STAKE, SOL, 899),
+        account(STAKE, MIDDLE, 900),
+        account(crate::tx::swap_solana::JUPITER, SOL, 900),
+        Value::Null,
+    ] {
+        let error = run(stake.clone(), after).unwrap_err();
+        assert!(error.contains("another account your wallet controls"));
+    }
+    // A mint the wallet controls is not a token account, so the same rule holds.
+    let mint = |controller: &str| {
+        let data = [
+            &[1, 0, 0, 0][..],
+            &bs58::decode(controller).into_vec().unwrap(),
+            &[0; 46],
+        ]
+        .concat();
+        json!({"owner":TOKEN_PROGRAMS[0],"lamports":9,"data":[STANDARD.encode(data),"base64"]})
+    };
+    assert!(run(mint(SOL), mint(SOL)).is_ok());
+    assert!(run(mint(SOL), mint(MIDDLE)).is_err());
 }
 
 #[test]

@@ -503,6 +503,21 @@ fn token_state(value: &Value) -> Result<Option<TokenAccount>, String> {
     }))
 }
 
+/// Whether an account's data names the wallet, as stake, nonce, and mint
+/// accounts do for the key that controls them.
+fn names_wallet(account: &Value, wallet: &str) -> Result<bool, String> {
+    if account.is_null() {
+        return Ok(false);
+    }
+    let data = STANDARD
+        .decode(account["data"][0].as_str().ok_or("Missing account data")?)
+        .map_err(|_| "Invalid account data")?;
+    let key = bs58::decode(wallet)
+        .into_vec()
+        .map_err(|_| "Invalid Solana address")?;
+    Ok(data.windows(key.len()).any(|part| part == key))
+}
+
 const WRAPPED_SOL: &str = "So11111111111111111111111111111111111111112";
 
 /// SOL that a token account lost, such as rent paid out when it closes.
@@ -640,6 +655,16 @@ pub(super) fn check_solana_accounts(
         } else if owned_after.is_some_and(|a| a.delegate.is_some() || a.close_authority.is_some()) {
             return Err("This route would grant control of a token account".into());
         }
+        // The wallet's signature may control this account, and its format is
+        // not known here, so it may only gain SOL.
+        if owned_before.is_none()
+            && names_wallet(before, wallet)?
+            && (after["owner"] != before["owner"]
+                || after["data"] != before["data"]
+                || after["lamports"].as_u64() < before["lamports"].as_u64())
+        {
+            return Err("This route would change another account your wallet controls".into());
+        }
         for (state, sign) in [(owned_before, -1), (owned_after, 1)] {
             if let Some(state) = state {
                 *tokens.entry(state.mint.clone()).or_default() += sign * i128::from(state.amount);
@@ -678,6 +703,9 @@ pub(super) fn check_solana_accounts(
     Ok(cost)
 }
 
+/// Enough of each account to see who controls it.
+const ACCOUNT_BYTES: usize = 1024;
+
 const REFUSED: &str = "This route fails when simulated. Nothing more was signed.";
 
 /// Simulates Solana transactions in order, each on top of the ones before it.
@@ -715,7 +743,7 @@ pub(super) async fn solana(
             .swap_rpc(
                 "getMultipleAccounts",
                 json!([chunk, {"encoding":"base64","commitment":"confirmed",
-                    "minContextSlot":landed.slot,"dataSlice":{"offset":0,"length":166}}]),
+                    "minContextSlot":landed.slot,"dataSlice":{"offset":0,"length":ACCOUNT_BYTES}}]),
             )
             .await?;
         accounts.extend(
@@ -727,19 +755,21 @@ pub(super) async fn solana(
                 .cloned(),
         );
     }
-    // Programs cannot change, so only wallet, token, and missing accounts matter.
-    let keys: Vec<String> = keys
-        .into_iter()
-        .zip(accounts)
-        .filter(|(key, account)| {
-            *key == transfer.sender
-                || account.is_null()
-                || account["owner"]
-                    .as_str()
-                    .is_some_and(|owner| TOKEN_PROGRAMS.contains(&owner))
-        })
-        .map(|(key, _)| key)
-        .collect();
+    // Only accounts the wallet may control matter: its own, token accounts,
+    // ones that name it, and ones that do not exist yet.
+    let mut watched = vec![];
+    for (key, account) in keys.into_iter().zip(accounts) {
+        if key == transfer.sender
+            || account.is_null()
+            || account["owner"]
+                .as_str()
+                .is_some_and(|owner| TOKEN_PROGRAMS.contains(&owner))
+            || names_wallet(&account, &transfer.sender)?
+        {
+            watched.push(key);
+        }
+    }
+    let keys = watched;
     let (before, stages) = simulate_bundle(client, landed, queue, &keys, &used).await?;
     let mut fees = 0u64;
     let mut costs = vec![landed.cost(transfer)];
@@ -811,11 +841,18 @@ async fn simulate_bundle(
     {
         return Err(REFUSED.into());
     }
-    let read = |value: &Value| {
-        value
+    // The node reports a closed account as an empty one without SOL.
+    let read = |value: &Value| -> Result<Vec<Value>, String> {
+        let accounts = value
             .as_array()
-            .cloned()
-            .ok_or("The network returned an incomplete simulation")
+            .ok_or("The network returned an incomplete simulation")?;
+        Ok(accounts
+            .iter()
+            .map(|account| match account["lamports"].as_u64() {
+                Some(0) => Value::Null,
+                _ => account.clone(),
+            })
+            .collect())
     };
     let before = read(&results[0]["preExecutionAccounts"])?;
     let mut state = before.clone();
