@@ -39,6 +39,7 @@ pub(crate) async fn refresh_portfolio(
         fiat_currency,
         cached_usd_exchange_rate,
         wallet_generation,
+        bitcoin_preview,
     ) = {
         let state = state.lock().map_err(|_| "State lock failed")?;
         if state.locked {
@@ -56,6 +57,7 @@ pub(crate) async fn refresh_portfolio(
             wallet.fiat_currency,
             wallet.usd_exchange_rate,
             state.wallet_generation,
+            state.bitcoin_preview.clone(),
         )
     };
 
@@ -81,6 +83,10 @@ pub(crate) async fn refresh_portfolio(
     wallet.assets = refreshed.assets;
     wallet.usd_exchange_rate = refreshed.usd_exchange_rate;
     state.bitcoin_account = refreshed.bitcoin_account;
+    if !std::sync::Arc::ptr_eq(&bitcoin_preview, &state.bitcoin_preview) {
+        // Bitcoin was spent while the outputs were being read.
+        state.forget_bitcoin_outputs();
+    }
     persist_state_wallet(&mut state)?;
     Ok(refresh_result_from_state(&state, refreshed.warnings))
 }

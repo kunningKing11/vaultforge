@@ -98,12 +98,14 @@ export function ShortcutTooltip({
 export function ShortcutButton({
   shortcut,
   shortcutLabel,
+  tooltipPlacement,
   ...props
-}: ButtonProps & { shortcut: string; shortcutLabel: string }) {
+}: ButtonProps & { shortcut: string; shortcutLabel: string; tooltipPlacement?: "right" | "top" }) {
   return (
     <ShortcutTooltip
       enabled={!props.disabled && !props.loading}
       label={shortcutLabel}
+      placement={tooltipPlacement}
       shortcut={shortcut}
     >
       <Button {...props} />

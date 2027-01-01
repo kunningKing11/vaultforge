@@ -36,6 +36,7 @@ https://github.com/user-attachments/assets/ff082c14-b698-4070-8c10-5ca884f6a4ed
 - Send, receive, swap, contacts, assets, activity, and settings screens
 - Encrypted address book with per-address network availability, address-type selection, and contact-name suggestions while sending on a supported chain
 - Same-chain and cross-chain (EVM) swap routes through Relay and LI.FI on supported EVM networks and Solana and Uniswap Trading API routing for same-chain ERC-20 pairs. Available providers are ranked by exact output.
+- GUM route comparison and swaps (beta) among supported EVM networks, Solana, Bitcoin, and Tron
 - CCTP v2 support on EVM chains and Solana, including Circle routes in Swap when either endpoint is eligible native USDC
 - Responsive React and Coinbase Design System UI with desktop sidebar
 
@@ -51,7 +52,7 @@ Use `F` to refresh the portfolio or `L` to lock the wallet.
 
 ### Coming soon
 
-- Tron swaps (the current LI.FI TVM route cannot yet pass the wallet's transaction validation and signing flow)
+- Tron swaps through LI.FI (its current TVM route cannot yet pass the wallet's transaction validation and signing flow)
 - Zcash (ZEC) support with support for shielded addresses planned
 
 For a full list of upcoming features (there are quite a few!), click [here](https://github.com/kunningKing11/vaultforge/blob/main/ROADMAP.md).

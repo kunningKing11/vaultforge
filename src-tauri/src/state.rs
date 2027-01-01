@@ -77,6 +77,14 @@ impl AppState {
         self.uniswap_quotes.clear();
     }
 
+    /// Cached outputs may be spent now, so previews must read them again.
+    pub(crate) fn forget_bitcoin_outputs(&mut self) {
+        self.bitcoin_preview = Arc::default();
+        if let Some(account) = self.bitcoin_account.as_mut() {
+            account.forget_outputs();
+        }
+    }
+
     pub(crate) fn can_commit_refresh(&self, wallet_generation: u64) -> bool {
         !self.locked && self.wallet.is_some() && self.wallet_generation == wallet_generation
     }

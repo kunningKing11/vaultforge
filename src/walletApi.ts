@@ -19,7 +19,73 @@ import type {
   WalletSession,
 } from "./types";
 
+export type GumStep = {
+  kind: string;
+  label?: string;
+  status: string;
+  spender?: string;
+  to?: string;
+};
+
+export type GumOrder = {
+  id: string;
+  steps?: GumStep[];
+  /** Later steps can only be simulated once earlier ones confirm. */
+  deferred?: boolean;
+  /** Signing can go on from the next unsigned step. */
+  resumable?: boolean;
+  refunded?: { amount: string; decimals: number; symbol?: string } | null;
+  routeFee?: { amount: string; symbol: string; decimals: number } | null;
+  route: { name: string };
+  sender: string;
+  recipient: string;
+  amountIn: string;
+  amountOut: string;
+  minAmountOut: string;
+  expiresAt: number;
+  deposit?: { address: string };
+  verified?: boolean;
+  verification?: string;
+  quotedSlippageBps: number;
+  quotedFeeUsd?: string;
+  networkFee: TransferFeePreview;
+  status: string;
+  detail?: string;
+  sourceTx?: string;
+  destinationTx?: string;
+  refundTx?: string;
+};
+
+export type GumRoute = {
+  id?: string;
+  depositMode: boolean;
+  route: { id: string; name: string };
+  amountIn: string;
+  amountOut: string;
+  minAmountOut: string;
+  expiresAt: number;
+  slippageBps: number;
+  etaSeconds?: number;
+  sourceGasUsd?: string;
+  warning?: string;
+};
+
 export const walletApi = {
+  gumRecent: () => invoke<string[]>("gum_recent"),
+  gumOrder: (quoteId: string) => invoke<GumOrder>("gum_order", { quoteId }),
+  gumExecute: (id: string) => invoke<WalletSession>("gum_execute", { id }),
+  gumStatus: (id: string) => invoke<GumOrder>("gum_status", { id }),
+  gumRoutes: (
+    network: NetworkId,
+    destination: NetworkId,
+    from: { chain: string; token: string },
+    to: { chain: string; token: string },
+    amount: string,
+    slippageBps: number,
+  ) =>
+    invoke<GumRoute[]>("gum_routes", {
+      request: { network, destination, from, to, amount, slippageBps },
+    }),
   hasUniswapApiKey: () => invoke<boolean>("has_uniswap_api_key"),
   setUniswapApiKey: (key: string | null) => invoke<void>("set_uniswap_api_key", { key }),
   getWallet: () => invoke<WalletSession>("get_wallet"),

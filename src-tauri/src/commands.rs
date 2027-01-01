@@ -1,4 +1,5 @@
 pub(crate) mod cctp;
+pub(crate) mod gum;
 pub(crate) mod market;
 pub(crate) mod provider_credentials;
 pub(crate) mod tx;

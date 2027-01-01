@@ -19,6 +19,7 @@ import type {
 import { AmountMaxField } from "./AmountMaxField";
 import { AnimatedNumber } from "./AnimatedNumber";
 import { ExplorerLink } from "./ExplorerLink";
+import { type GumExecution, GumRoutes } from "./GumRoutes";
 import {
   assetKey,
   matchingAssetOnNetwork,
@@ -66,6 +67,7 @@ export function UniswapView({
   useCryptoSymbols = false,
   fiatCurrency = "USD",
   usdExchangeRate = 1,
+  gumExecution,
   onSelectCctp,
   onSelectComposition,
   onSettled,
@@ -79,6 +81,7 @@ export function UniswapView({
   useCryptoSymbols?: boolean;
   busy: boolean;
   controller: UniswapController;
+  gumExecution?: GumExecution;
   onSelectCctp?: (quote: CctpSwapQuote) => void;
   onSelectComposition?: (route: CctpComposition) => void;
   onSettled?: (operation: UniswapOperation) => void;
@@ -303,6 +306,7 @@ export function UniswapView({
           <ShortcutButton
             shortcut="I"
             shortcutLabel="Load swap networks"
+            tooltipPlacement="top"
             variant="secondary"
             disabled={busy}
             onClick={() => void controller.load()}
@@ -444,6 +448,17 @@ export function UniswapView({
                 />
               </HStack>
             </ShortcutButton>
+            {from && to && !preset && (
+              <GumRoutes
+                execution={gumExecution}
+                key={JSON.stringify([fromKey, toKey, enteredBaseUnits, slippage, customSlippage])}
+                from={from}
+                to={to}
+                amount={enteredBaseUnits}
+                slippage={slippage === "Custom" ? customSlippage : slippage}
+                disabled={busy || suspended}
+              />
+            )}
             {(controller.quotes.length > 1 || cctpQuote) && (
               <VStack gap={2} role="group" aria-label="Swap routes">
                 <Text font="headline">Available routes</Text>

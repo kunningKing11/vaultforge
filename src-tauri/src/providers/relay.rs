@@ -333,6 +333,26 @@ fn verify_destination_receipt(
     observation: &crate::tx::tx_status::TxStatus,
     receipt: &Value,
 ) -> Result<(), String> {
+    verify_token_credit(
+        &intent.sender,
+        &intent.token_out,
+        integer(&relay.order["output"]["payments"][0]["minimumAmount"])?,
+        hash,
+        observation,
+        receipt,
+    )
+    .map(|_| ())
+}
+
+/// Returns the net token amount a canonical receipt credited to `owner`.
+pub(crate) fn verify_token_credit(
+    owner: &str,
+    token: &str,
+    minimum: u128,
+    hash: &str,
+    observation: &crate::tx::tx_status::TxStatus,
+    receipt: &Value,
+) -> Result<u128, String> {
     if observation.execution != crate::tx::tx_status::Execution::Succeeded
         || observation.block_hash.is_none()
         || receipt["status"] != "0x1"
@@ -347,7 +367,7 @@ fn verify_destination_receipt(
         "0x{}",
         hex::encode(Keccak256::digest("Transfer(address,address,uint256)"))
     );
-    let recipient = format!("0x{}", hex::encode(evm_address_word(&intent.sender)?));
+    let recipient = format!("0x{}", hex::encode(evm_address_word(owner)?));
     let mut received = 0u128;
     let mut spent = 0u128;
     let logs = receipt["logs"]
@@ -359,7 +379,7 @@ fn verify_destination_receipt(
         }
         if log["address"]
             .as_str()
-            .is_none_or(|a| !a.eq_ignore_ascii_case(&intent.token_out))
+            .is_none_or(|a| !a.eq_ignore_ascii_case(token))
         {
             continue;
         }
@@ -407,11 +427,10 @@ fn verify_destination_receipt(
                 .ok_or("Destination amount overflow")?;
         }
     }
-    let minimum = integer(&relay.order["output"]["payments"][0]["minimumAmount"])?;
-    if received.checked_sub(spent).is_none_or(|net| net < minimum) {
-        return Err(
-            "Destination receipt does not prove the agreed token amount reached your wallet".into(),
-        );
-    }
-    Ok(())
+    received
+        .checked_sub(spent)
+        .filter(|net| *net >= minimum)
+        .ok_or_else(|| {
+            "Destination receipt does not prove the agreed token amount reached your wallet".into()
+        })
 }

@@ -99,7 +99,7 @@ impl BitcoinKeyOrigin {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct BitcoinDerivedAddress {
     pub(crate) origin: BitcoinKeyOrigin,
     pub(crate) address: String,
@@ -145,6 +145,24 @@ impl BitcoinAccount {
         let public_key = address_xpub.public_key().to_sec1_point(true);
         let address = bitcoin_bech32_address_from_public_key(public_key.as_bytes(), false)?;
         Ok(BitcoinDerivedAddress { origin, address })
+    }
+
+    /// Finds which of the wallet's first `limit` receive or change addresses
+    /// this is.
+    pub(crate) fn find_address(
+        &self,
+        address: &str,
+        limit: u32,
+    ) -> Result<BitcoinDerivedAddress, String> {
+        for origin in [BitcoinKeyOrigin::external, BitcoinKeyOrigin::change] {
+            for index in 0..limit {
+                let derived = self.derive_address(origin(index))?;
+                if derived.address == address {
+                    return Ok(derived);
+                }
+            }
+        }
+        Err("Bitcoin address does not belong to this wallet".to_string())
     }
 
     pub(crate) fn primary_address(&self) -> Result<BitcoinDerivedAddress, String> {

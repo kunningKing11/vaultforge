@@ -12,7 +12,8 @@ use crate::tx::bitcoin::{
     bitcoin_spendable_utxos,
 };
 use crate::tx::tx_status::{Execution, Finality, TxStatus, legacy_tx_status};
-use std::collections::{HashSet, VecDeque};
+use crate::utxo::{Utxo, UtxoOrder, UtxoSet, covering_address, sort_by_address};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
@@ -20,7 +21,7 @@ use tokio::task::JoinSet;
 const BITCOIN_SCAN_BATCH_SIZE: u32 = 2;
 // Application settlement policy; Bitcoin does not provide irreversible finality.
 const BITCOIN_SETTLEMENT_CONFIRMATIONS: u64 = 6;
-const BITCOIN_SCAN_MAX_INDEX: u32 = 1_000;
+pub(crate) const BITCOIN_SCAN_MAX_INDEX: u32 = 1_000;
 const BITCOIN_UTXO_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Debug)]
@@ -34,6 +35,8 @@ pub(crate) struct BitcoinAddressSnapshot {
 pub(crate) struct BitcoinAccountSnapshot {
     account: BitcoinAccount,
     addresses: Vec<BitcoinAddressSnapshot>,
+    /// Outputs from the last portfolio refresh, until the wallet spends any.
+    outputs: Option<UtxoSet<BitcoinDerivedAddress>>,
 }
 
 impl BitcoinAccountSnapshot {
@@ -41,7 +44,18 @@ impl BitcoinAccountSnapshot {
         Self {
             account,
             addresses: vec![],
+            outputs: None,
         }
+    }
+
+    /// Reads the outputs behind the balances just scanned.
+    pub(crate) async fn load_outputs(&mut self, client: &reqwest::Client) -> Result<(), String> {
+        self.outputs = Some(fetch_bitcoin_account_utxos(client, self).await?);
+        Ok(())
+    }
+
+    pub(crate) fn forget_outputs(&mut self) {
+        self.outputs = None;
     }
 
     pub(crate) fn account(&self) -> &BitcoinAccount {
@@ -94,22 +108,15 @@ impl BitcoinAccountSnapshot {
             .map(|item| &item.derived)
     }
 
-    fn used_addresses(&self) -> impl Iterator<Item = &BitcoinDerivedAddress> {
+    fn funded_addresses(&self) -> impl Iterator<Item = &BitcoinDerivedAddress> {
         self.addresses
             .iter()
-            .filter(|item| item.used)
+            .filter(|item| item.balance > 0)
             .map(|item| &item.derived)
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct BitcoinUtxo {
-    pub(crate) txid: String,
-    pub(crate) vout: u32,
-    pub(crate) value: u64,
-    pub(crate) confirmed: bool,
-    pub(crate) owner: BitcoinDerivedAddress,
-}
+pub(crate) type BitcoinUtxo = Utxo<BitcoinDerivedAddress>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BitcoinAddressStats {
@@ -262,6 +269,7 @@ pub(crate) async fn scan_bitcoin_account(
     Ok(BitcoinAccountSnapshot {
         account: account.clone(),
         addresses,
+        outputs: None,
     })
 }
 
@@ -336,9 +344,9 @@ pub(crate) fn parse_bitcoin_utxos(
 async fn fetch_bitcoin_account_utxos(
     client: &reqwest::Client,
     account: &BitcoinAccountSnapshot,
-) -> Result<Vec<BitcoinUtxo>, String> {
+) -> Result<UtxoSet<BitcoinDerivedAddress>, String> {
     let api_url = bitcoin_api_url()?.to_string();
-    let mut pending = account.used_addresses().cloned().collect::<VecDeque<_>>();
+    let mut pending = account.funded_addresses().cloned().collect::<VecDeque<_>>();
     let mut tasks = JoinSet::new();
     let mut utxos = Vec::new();
     let utxo_limiter: Arc<Semaphore> = Arc::new(Semaphore::new(BITCOIN_UTXO_CONCURRENCY));
@@ -358,14 +366,8 @@ async fn fetch_bitcoin_account_utxos(
         utxos.append(&mut fetched);
     }
 
-    let mut outpoints = HashSet::new();
-    for utxo in &utxos {
-        if !outpoints.insert((utxo.txid.clone(), utxo.vout)) {
-            return Err("Bitcoin provider returned a duplicate UTXO".to_string());
-        }
-    }
     sort_bitcoin_utxos(&mut utxos);
-    Ok(utxos)
+    UtxoSet::new(utxos)
 }
 
 fn sort_bitcoin_utxos(utxos: &mut [BitcoinUtxo]) {
@@ -503,6 +505,7 @@ pub(crate) async fn sign_bitcoin_transfer(
     amount_sats: u64,
     account: &BitcoinAccountSnapshot,
     utxo_count: Option<u32>,
+    order: UtxoOrder,
 ) -> Result<BitcoinSignedTransfer, String> {
     if account.account().primary_address()?.address != from {
         return Err("Bitcoin account does not match the wallet receive address".to_string());
@@ -510,8 +513,18 @@ pub(crate) async fn sign_bitcoin_transfer(
     // Address discovery can be stale while the displayed next receive address has since
     // received funds. Refresh it before querying the used addresses for spendable UTXOs.
     let account = scan_bitcoin_account(client, account.account()).await?;
-    let utxos = fetch_bitcoin_account_utxos(client, &account).await?;
+    let mut utxos = fetch_bitcoin_account_utxos(client, &account)
+        .await?
+        .into_utxos();
     let fee_rate = fetch_bitcoin_fee_rate(client).await?;
+    let utxo_count = match order {
+        UtxoOrder::LargestFirst => utxo_count,
+        UtxoOrder::EarliestAddress => {
+            let (ordered, count) = bitcoin_by_address(&utxos, amount_sats, fee_rate)?;
+            utxos = ordered;
+            Some(u32::try_from(count).map_err(|_| "Bitcoin UTXO count is too large")?)
+        }
+    };
     let change_destination = account
         .next_change_address()
         .ok_or_else(|| "Bitcoin change address is unavailable".to_string())?
@@ -529,13 +542,29 @@ pub(crate) async fn sign_bitcoin_transfer(
     )
 }
 
+/// Spendable outputs from the earliest address up, and how many are needed.
+fn bitcoin_by_address(
+    utxos: &[BitcoinUtxo],
+    amount_sats: u64,
+    fee_rate: u64,
+) -> Result<(Vec<BitcoinUtxo>, usize), String> {
+    let mut ordered = bitcoin_spendable_utxos(utxos, fee_rate)?;
+    sort_by_address(&mut ordered);
+    let count = bitcoin_min_utxo_count(&ordered, amount_sats, fee_rate)?;
+    Ok((ordered, count))
+}
+
 const BITCOIN_PREVIEW_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Room for the note some providers add to a deposit, in virtual bytes.
+const BITCOIN_NOTE_VBYTES: u64 = 100;
 
 #[derive(Default)]
 pub(crate) struct BitcoinPreviewCache {
     snapshot: tokio::sync::Mutex<Option<(std::time::Instant, BitcoinPreviewInputs)>>,
 }
 
+#[derive(Clone)]
 struct BitcoinPreviewInputs {
     spendable: Vec<BitcoinUtxo>,
     fee_rate: u64,
@@ -545,18 +574,53 @@ impl BitcoinPreviewCache {
     pub(crate) async fn preview(
         &self,
         client: &reqwest::Client,
-        account: &BitcoinAccount,
+        account: &BitcoinAccountSnapshot,
         amount_sats: u64,
     ) -> Result<BitcoinSendPreview, String> {
-        self.preview_with(amount_sats, || async {
-            let (utxos, fee_rate) = futures_util::future::try_join(
-                async {
-                    let account = scan_bitcoin_account(client, account).await?;
-                    fetch_bitcoin_account_utxos(client, &account).await
-                },
-                fetch_bitcoin_fee_rate(client),
-            )
-            .await?;
+        let inputs = self.inputs(client, account).await?;
+        estimate_bitcoin_preview(amount_sats, &inputs.spendable, inputs.fee_rate)
+    }
+
+    /// Network fee when the earliest addresses are spent first.
+    pub(crate) async fn deposit_fee(
+        &self,
+        client: &reqwest::Client,
+        account: &BitcoinAccountSnapshot,
+        amount_sats: u64,
+    ) -> Result<u64, String> {
+        self.inputs(client, account).await?.deposit_fee(amount_sats)
+    }
+
+    /// Earliest address that can pay this amount and its fee on its own.
+    pub(crate) async fn single_sender(
+        &self,
+        client: &reqwest::Client,
+        account: &BitcoinAccountSnapshot,
+        amount_sats: u64,
+    ) -> Result<Option<String>, String> {
+        self.inputs(client, account)
+            .await?
+            .single_sender(amount_sats)
+    }
+
+    async fn inputs(
+        &self,
+        client: &reqwest::Client,
+        account: &BitcoinAccountSnapshot,
+    ) -> Result<BitcoinPreviewInputs, String> {
+        self.inputs_with(|| async {
+            let outputs = async {
+                let cached = account.outputs.as_ref();
+                if let Some(utxos) = cached.and_then(|set| set.fresh(BITCOIN_PREVIEW_MAX_AGE)) {
+                    return Ok(utxos.to_vec());
+                }
+                let account = scan_bitcoin_account(client, account.account()).await?;
+                Ok(fetch_bitcoin_account_utxos(client, &account)
+                    .await?
+                    .into_utxos())
+            };
+            let (utxos, fee_rate) =
+                futures_util::future::try_join(outputs, fetch_bitcoin_fee_rate(client)).await?;
             Ok(BitcoinPreviewInputs {
                 spendable: bitcoin_spendable_utxos(&utxos, fee_rate)?,
                 fee_rate,
@@ -565,23 +629,42 @@ impl BitcoinPreviewCache {
         .await
     }
 
-    async fn preview_with(
+    async fn inputs_with(
         &self,
-        amount_sats: u64,
         load: impl AsyncFnOnce() -> Result<BitcoinPreviewInputs, String>,
-    ) -> Result<BitcoinSendPreview, String> {
+    ) -> Result<BitcoinPreviewInputs, String> {
         // Amount edits share the same in-flight load. Start the TTL when the
         // provider reads finish so waiting edits can reuse a slow scan.
         let mut snapshot = self.snapshot.lock().await;
         if let Some((loaded_at, inputs)) = snapshot.as_ref()
             && loaded_at.elapsed() < BITCOIN_PREVIEW_MAX_AGE
         {
-            return estimate_bitcoin_preview(amount_sats, &inputs.spendable, inputs.fee_rate);
+            return Ok(inputs.clone());
         }
         let inputs = load().await?;
-        let preview = estimate_bitcoin_preview(amount_sats, &inputs.spendable, inputs.fee_rate);
-        *snapshot = Some((std::time::Instant::now(), inputs));
-        preview
+        *snapshot = Some((std::time::Instant::now(), inputs.clone()));
+        Ok(inputs)
+    }
+}
+
+impl BitcoinPreviewInputs {
+    fn deposit_fee(&self, amount_sats: u64) -> Result<u64, String> {
+        let (ordered, count) = bitcoin_by_address(&self.spendable, amount_sats, self.fee_rate)?;
+        let total = ordered[..count].iter().map(|utxo| utxo.value).sum();
+        bitcoin_selection_terms(count, total, amount_sats, self.fee_rate)
+            .map(|(fee, _)| fee)
+            .ok_or_else(|| "Insufficient BTC balance for amount plus fee".to_string())
+    }
+
+    fn single_sender(&self, amount_sats: u64) -> Result<Option<String>, String> {
+        let needed = BITCOIN_NOTE_VBYTES
+            .checked_mul(self.fee_rate)
+            .and_then(|note| amount_sats.checked_add(note))
+            .ok_or_else(|| "BTC amount is too large".to_string())?;
+        let owner = covering_address(&self.spendable, |count, total| {
+            bitcoin_selection_terms(count, total, needed, self.fee_rate).is_some()
+        })?;
+        Ok(owner.map(|owner| owner.address))
     }
 }
 

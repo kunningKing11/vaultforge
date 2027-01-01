@@ -34,10 +34,40 @@ fn bitcoin_account_balance_includes_receive_and_change_branches() {
                 used: true,
             },
         ],
+        outputs: None,
     };
 
     assert_eq!(snapshot.total_balance().unwrap(), 2_479);
     assert_eq!(snapshot.next_receive_address(), Some(&next_receive));
+}
+
+#[test]
+fn bitcoin_deposits_start_at_the_earliest_address() {
+    use super::{BitcoinPreviewInputs, BitcoinUtxo, bitcoin_by_address};
+    let utxo = |index: u32, value: u64| BitcoinUtxo {
+        txid: format!("{index:064}"),
+        vout: 0,
+        value,
+        confirmed: true,
+        owner: derived(index),
+    };
+    let inputs = BitcoinPreviewInputs {
+        spendable: vec![utxo(4, 900_000), utxo(1, 30_000), utxo(0, 20_000)],
+        fee_rate: 1,
+    };
+    let (ordered, count) = bitcoin_by_address(&inputs.spendable, 40_000, 1).unwrap();
+    let used: Vec<_> = ordered[..count]
+        .iter()
+        .map(|u| u.owner.origin.index)
+        .collect();
+    assert_eq!(used, [0, 1]);
+    assert!(inputs.deposit_fee(40_000).unwrap() > inputs.deposit_fee(10_000).unwrap());
+    assert!(inputs.deposit_fee(950_000).is_err());
+    let sender = |amount| inputs.single_sender(amount).unwrap();
+    assert_eq!(sender(10_000).as_deref(), Some("address-0"));
+    assert_eq!(sender(25_000).as_deref(), Some("address-1"));
+    assert_eq!(sender(40_000).as_deref(), Some("address-4"));
+    assert_eq!(sender(930_000), None);
 }
 
 #[test]
@@ -137,6 +167,7 @@ fn bitcoin_next_change_address_skips_used_indices() {
                 used: false,
             },
         ],
+        outputs: None,
     };
 
     assert_eq!(snapshot.next_change_address(), Some(&fresh_three));
@@ -243,6 +274,16 @@ fn parses_bitcoin_inclusion_without_inventing_finality_or_confirmations() {
     );
 }
 
+const MNEMONIC: &str =
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+fn derived(index: u32) -> BitcoinDerivedAddress {
+    BitcoinDerivedAddress {
+        origin: BitcoinKeyOrigin::external(index),
+        address: format!("address-{index}"),
+    }
+}
+
 #[test]
 fn parses_bitcoin_utxos_and_fee_rate() {
     let json = serde_json::json!([
@@ -270,16 +311,6 @@ fn parses_bitcoin_utxos_and_fee_rate() {
     assert_eq!(parse_bitcoin_fee_rate(&fees).unwrap(), 3);
 }
 
-const MNEMONIC: &str =
-    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-
-fn derived(index: u32) -> BitcoinDerivedAddress {
-    BitcoinDerivedAddress {
-        origin: BitcoinKeyOrigin::external(index),
-        address: format!("address-{index}"),
-    }
-}
-
 #[test]
 fn preview_cache_coalesces_amount_edits_and_refreshes_expired_inputs() {
     use super::{BITCOIN_PREVIEW_MAX_AGE, BitcoinPreviewCache, BitcoinPreviewInputs, BitcoinUtxo};
@@ -305,27 +336,27 @@ fn preview_cache_coalesces_amount_edits_and_refreshes_expired_inputs() {
                 fee_rate: 1,
             })
         };
-        let (first, second) = futures_util::future::join(
-            cache.preview_with(10_000, load),
-            cache.preview_with(20_000, load),
-        )
-        .await;
+        let (first, second) =
+            futures_util::future::join(cache.inputs_with(load), cache.inputs_with(load)).await;
         assert_eq!(loads.get(), 1);
-        let first = first.unwrap();
-        let second = second.unwrap();
-        let change = |preview: &crate::dto::BitcoinSendPreview| {
+        let preview = |inputs: &BitcoinPreviewInputs, amount| {
+            super::estimate_bitcoin_preview(amount, &inputs.spendable, inputs.fee_rate).unwrap()
+        };
+        let change = |preview: crate::dto::BitcoinSendPreview| {
             preview.options[0].change_sats.parse::<u64>().unwrap()
         };
-        assert_eq!(change(&first) - change(&second), 10_000);
+        let first = change(preview(&first.unwrap(), 10_000));
+        let second = change(preview(&second.unwrap(), 20_000));
+        assert_eq!(first - second, 10_000);
 
         cache.snapshot.lock().await.as_mut().unwrap().0 = Instant::now() - BITCOIN_PREVIEW_MAX_AGE;
         let failure = cache
-            .preview_with(0, async || Err("provider unavailable".into()))
+            .inputs_with(async || Err("provider unavailable".into()))
             .await;
         assert_eq!(failure.err().as_deref(), Some("provider unavailable"));
-        let preview = cache.preview_with(0, load).await.unwrap();
-        assert_eq!(preview.total_utxos, 1);
-        assert!(preview.options.is_empty());
+        let empty = preview(&cache.inputs_with(load).await.unwrap(), 0);
+        assert_eq!(empty.total_utxos, 1);
+        assert!(empty.options.is_empty());
         assert_eq!(loads.get(), 2);
     });
 }
