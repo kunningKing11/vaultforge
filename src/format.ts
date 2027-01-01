@@ -1,7 +1,7 @@
 import type { FiatCurrency } from "./types";
 
 export function toWei(amount: string, decimals: number): string {
-  if (!/^\d+(?:\.\d+)?$/.test(amount)) {
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(amount)) {
     throw new Error("Enter a valid decimal amount.");
   }
   const [intPart, fractional = ""] = amount.split(".");

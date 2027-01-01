@@ -23,6 +23,10 @@ describe("crypto amount formatting", () => {
     expect(toWei("0.000000000000000001", 18)).toBe("1");
     expect(toWei("1.2300000", 6)).toBe("1230000");
     expect(toWei("0", 18)).toBe("0");
+    expect(toWei(".05", 18)).toBe(toWei("0.05", 18));
+    expect(toWei(".0", 6)).toBe("0");
+    expect(() => toWei(".", 6)).toThrow("valid decimal amount");
+    expect(() => toWei("", 6)).toThrow("valid decimal amount");
     expect(() => toWei("1.23456789", 6)).toThrow("6-decimal precision");
     expect(() => toWei("1e-8", 8)).toThrow("valid decimal amount");
   });
