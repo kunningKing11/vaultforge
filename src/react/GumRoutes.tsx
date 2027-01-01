@@ -3,12 +3,13 @@ import { VStack } from "@coinbase/cds-web/layout";
 import { Text } from "@coinbase/cds-web/typography";
 import { useEffect, useRef, useState } from "react";
 
-import { formatError, formatWei } from "../format";
+import { formatError, formatWei, money, shortCrypto, usdToFiat } from "../format";
 import { networkById } from "../networks";
-import type { Asset, WalletSession } from "../types";
+import type { Asset, FiatCurrency, WalletSession } from "../types";
 import { type GumOrder, type GumRoute, type GumStep, walletApi } from "../walletApi";
 import type { CctpRunner } from "./BridgeView";
 import { slippageBasisPoints } from "./slippage";
+import { swapFiatValue } from "./SwapFiatValue";
 
 const mainnets = new Map([
   ["bitcoin", "bitcoin:mainnet"],
@@ -27,6 +28,18 @@ export type GumExecution = {
   onSession: (session: WalletSession) => void;
   track: (id: string) => void;
 };
+
+/** Fiat value first, when the asset has a price, then the crypto amount. */
+export function gumAmountText(
+  baseUnits: string,
+  asset: Asset,
+  currency: FiatCurrency,
+  rate: number,
+) {
+  const crypto = shortCrypto(baseUnits, asset.decimals) + " " + asset.symbol;
+  const fiat = swapFiatValue(baseUnits, asset, currency, rate);
+  return fiat.startsWith("≈") ? fiat + " · " + crypto : crypto;
+}
 
 const outcomes: Record<string, string> = {
   awaiting_signature: "Waiting for the next step",
@@ -150,6 +163,8 @@ export function GumRoutes({
   amount,
   slippage,
   disabled,
+  currency,
+  rate,
 }: {
   execution?: GumExecution;
   from: Asset;
@@ -157,7 +172,11 @@ export function GumRoutes({
   amount: string;
   slippage: string;
   disabled: boolean;
+  currency: FiatCurrency;
+  rate: number;
 }) {
+  const received = (baseUnits: string) => gumAmountText(baseUnits, to, currency, rate);
+  const fiat = (usd: string | number) => money(usdToFiat(Number(usd), rate), currency);
   const input = gumEndpoint(from);
   const output = gumEndpoint(to);
   const [routes, setRoutes] = useState<GumRoute[]>([]);
@@ -245,17 +264,16 @@ export function GumRoutes({
         </Text>
         <Text font="body">
           Slippage {order.quotedSlippageBps} bps
-          {order.quotedFeeUsd != null && " · Quoted route fee $" + order.quotedFeeUsd}
+          {order.quotedFeeUsd != null && " · Quoted route fee " + fiat(order.quotedFeeUsd)}
         </Text>
         <Text font="body">
           Send {formatWei(order.amountIn, from.decimals, from.decimals)} {from.symbol} on{" "}
           {networkById(from.network)?.name}
         </Text>
         <Text font="body">
-          Receive {formatWei(order.amountOut, to.decimals, to.decimals)} {to.symbol} on{" "}
-          {networkById(to.network)?.name} · Minimum{" "}
-          {formatWei(order.minAmountOut, to.decimals, to.decimals)} {to.symbol}
+          Receive {received(order.amountOut)} on {networkById(to.network)?.name}
         </Text>
+        <Text font="body">Minimum {received(order.minAmountOut)}</Text>
         <Text font="body">
           Maximum network fee {formatWei(fee.feeAmount, fee.decimals, fee.decimals)} {fee.feeSymbol}
         </Text>
@@ -284,24 +302,24 @@ export function GumRoutes({
           Refund to {order.sender}
         </Text>
         {!manual && !order.deposit && from.network !== to.network && (
-          <Text font="caption" color="fgMuted">
+          <Text font="caption" textTransform="none" color="fgMuted">
             The wallet checked what leaves this account. The router decides delivery on the other
             network, so the wallet verifies it after arrival.
           </Text>
         )}
         {steps.length > 1 && steps[0]?.kind === "svm" && (
-          <Text font="caption" color="fgMuted">
+          <Text font="caption" textTransform="none" color="fgMuted">
             These transactions run one after another. If a later one fails, you may hold a token
             from the middle of the route.
           </Text>
         )}
         {order.deferred && (
-          <Text font="caption" color="fgMuted">
+          <Text font="caption" textTransform="none" color="fgMuted">
             The wallet checks later steps after the approval confirms. If one fails, the approval
             for this amount stays in place.
           </Text>
         )}
-        <Text font="caption">
+        <Text font="caption" textTransform="none">
           {manual ? "Deposit" : "Sign"} before {new Date(order.expiresAt).toLocaleString()}.
         </Text>
         <Button
@@ -388,15 +406,15 @@ export function GumRoutes({
                 padding={3}
               >
                 <Text font="headline" textTransform="none">
-                  {route.name} · {formatWei(amountOut, to.decimals, to.decimals)} {to.symbol}
+                  {route.name} · {received(amountOut)}
                 </Text>
                 <Text font="caption" color="fgMuted" textTransform="none">
-                  Minimum {formatWei(minAmountOut, to.decimals, to.decimals)} {to.symbol} ·{" "}
-                  {slippageBps} bps{sourceGasUsd != null && " · Gas $" + sourceGasUsd}
+                  Minimum {received(minAmountOut)} · {slippageBps} bps
+                  {sourceGasUsd != null && " · Gas " + fiat(sourceGasUsd)}
                   {etaSeconds != null && " · " + etaSeconds + "s"}
                 </Text>
                 {warning === "loses-value" && (
-                  <Text font="caption" color="fgNegative">
+                  <Text font="caption" textTransform="none" color="fgNegative">
                     This route returns much less than you send.
                   </Text>
                 )}
@@ -405,7 +423,7 @@ export function GumRoutes({
                     {depositMode ? "Review deposit" : "Review swap"}
                   </Button>
                 ) : (
-                  <Text font="caption" color="fgMuted">
+                  <Text font="caption" textTransform="none" color="fgMuted">
                     Estimate only
                   </Text>
                 )}

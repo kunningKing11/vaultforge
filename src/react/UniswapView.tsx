@@ -457,6 +457,8 @@ export function UniswapView({
                 amount={enteredBaseUnits}
                 slippage={slippage === "Custom" ? customSlippage : slippage}
                 disabled={busy || suspended}
+                currency={fiatCurrency}
+                rate={usdExchangeRate}
               />
             )}
             {(controller.quotes.length > 1 || cctpQuote) && (
