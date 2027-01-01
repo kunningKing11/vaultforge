@@ -63,6 +63,14 @@ fn token_data(mint: &str, owner: &str, amount: u64, delegate: bool) -> Value {
     json!({"owner":TOKEN_PROGRAMS[0],"lamports":2_039_280 + wrapped,"data":[STANDARD.encode(data),"base64"]})
 }
 
+fn tron_call(value: u128) -> EvmCall {
+    EvmCall {
+        to: "TN3W4H6rK2ce4vX9YnFQHwKENnHjoxb3m9".into(),
+        value,
+        data: vec![1],
+    }
+}
+
 fn sol(lamports: u64) -> Value {
     json!({"owner":"11111111111111111111111111111111","lamports":lamports,"data":["","base64"]})
 }
@@ -656,6 +664,39 @@ fn solana_token_accounts_cannot_leak_allowance_or_rent() {
 }
 
 #[test]
+fn tron_same_chain_output_must_reach_the_minimum() {
+    let sender = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+    let token = "TN3W4H6rK2ce4vX9YnFQHwKENnHjoxb3m9";
+    let id = |address: &str| account("tron", address).unwrap();
+    let hex = |address: &str| crate::providers::tron::tron_address_to_hex(address).unwrap();
+    let mut transfer = transfer(None);
+    transfer.network = "tron".into();
+    transfer.sender = sender.into();
+    let paid = |tokens: u128, trx: u64| {
+        json!({"result":{"result":true},"transaction":{"ret":[{}]},"logs":[{"address":id(token),
+            "topics":[topic("Transfer(address,address,uint256)"), format!("{:0>64}", bare(ROUTER)), format!("{:0>64}", id(sender))],
+            "data":format!("{tokens:064x}")}],
+            "internal_transactions":[{"caller_address":hex(token),"transferTo_address":hex(sender),
+                "callValueInfo":[{"callValue":trx}]}]})
+    };
+    let check = |output: Option<&str>, value: u128, result: &Value, last: bool| {
+        let mut transfer = transfer.clone();
+        transfer.output = Some((output.map(Into::into), 50));
+        check_tron(&transfer, &tron_call(value), &[], result, last)
+    };
+    assert!(check(Some(token), 0, &paid(50, 0), true).is_ok());
+    assert!(check(Some(token), 0, &paid(49, 90), true).is_err());
+    assert!(check(None, 0, &paid(0, 50), true).is_ok());
+    assert!(check(None, 0, &paid(90, 49), true).is_err());
+    // TRX that only comes back from the call's own value is not output.
+    assert!(check(None, 10, &paid(0, 59), true).is_err());
+    // An approval before the swap returns nothing yet.
+    assert!(check(Some(token), 0, &paid(0, 0), false).is_ok());
+    let silent = json!({"result":{"result":true},"transaction":{"ret":[{}]}});
+    assert!(check(Some(token), 0, &silent, true).is_err());
+}
+
+#[test]
 fn tron_simulation_reads_unprefixed_logs() {
     let sender = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
     let other = "TN3W4H6rK2ce4vX9YnFQHwKENnHjoxb3m9";
@@ -668,9 +709,11 @@ fn tron_simulation_reads_unprefixed_logs() {
             "topics":[topic("Transfer(address,address,uint256)"), format!("{:0>64}", id(sender)), format!("{:0>64}", bare(ROUTER))],
             "data":format!("{value:064x}")}]})
     };
-    check_tron(&transfer, &[], &result(&id(other), 100)).unwrap();
-    assert!(check_tron(&transfer, &[], &result(&id(other), 101)).is_err());
-    assert!(check_tron(&transfer, &[], &result(&bare(OTHER), 1)).is_err());
+    let call = tron_call(0);
+    let check = |result: &Value| check_tron(&transfer, &call, &[], result, true);
+    check(&result(&id(other), 100)).unwrap();
+    assert!(check(&result(&id(other), 101)).is_err());
+    assert!(check(&result(&bare(OTHER), 1)).is_err());
     let failed = json!({"result":{"result":true},"transaction":{"ret":[{"ret":"FAILED"}]}});
-    assert!(check_tron(&transfer, &[], &failed).is_err());
+    assert!(check(&failed).is_err());
 }

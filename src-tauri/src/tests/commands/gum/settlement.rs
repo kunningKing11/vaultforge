@@ -137,6 +137,28 @@ fn orders_close_as_unsent_only_when_nothing_can_land() {
 }
 
 #[test]
+fn payouts_belong_to_one_order_and_are_not_older() {
+    let minute = 60_000;
+    let ordered = 1_000 * minute;
+    assert!(check_age("base", Some(ordered - 9 * minute), ordered).is_ok());
+    assert!(check_age("base", Some(ordered - 11 * minute), ordered).is_err());
+    // Bitcoin block times may lag far behind the real time.
+    assert!(check_age("bitcoin", Some(ordered - 90 * minute), ordered).is_ok());
+    assert!(check_age("bitcoin", Some(ordered - 121 * minute), ordered).is_err());
+    assert!(check_age("solana", None, ordered).is_err());
+
+    let mut earlier = operation(vec![], order("delivered"));
+    let gum = earlier.gum.as_mut().unwrap();
+    gum.id = "earlier".into();
+    gum.verified = Some(json!({"destinationTx":"0xAB","refundTx":null}));
+    let operations = [earlier, operation(vec![], order("executing"))];
+    assert!(claimed(&operations, "order", "evm:8453", "0xab"));
+    assert!(!claimed(&operations, "order", "solana:mainnet", "0xab"));
+    assert!(!claimed(&operations, "order", "evm:8453", "0xcd"));
+    assert!(!claimed(&operations, "earlier", "evm:8453", "0xab"));
+}
+
+#[test]
 fn solana_credits_use_finalized_balance_changes() {
     let proof = json!({"slot":9,"transaction":{"signatures":["sig"],"message":{"accountKeys":[
         {"pubkey":"payer"},{"pubkey":"owner"}]}},"meta":{"err":null,

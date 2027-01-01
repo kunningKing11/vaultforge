@@ -214,7 +214,9 @@ async fn tron(
                 .iter()
                 .map(|s| super::plan::account("tron", s))
                 .collect::<Result<Vec<_>, _>>()?;
-            simulate::check_tron(transfer, &spenders, &reply)?;
+            // A plain deposit pays out later, in another transaction.
+            let last = steps.len() == 1 && !step.exact;
+            simulate::check_tron(transfer, call, &spenders, &reply, last)?;
         }
     }
     if providers::tron::fetch_tron_native_balance(client, &transfer.sender).await? < value {
@@ -250,10 +252,15 @@ async fn solana(
         }
     }
     let waiting = queue.len();
+    let mut transfer = transfer.clone();
+    if steps.iter().any(|step| step.exact) {
+        // A plain deposit pays out later, in another transaction.
+        transfer.output = None;
+    }
     for step in steps {
         queue.push(solana_parts(step)?);
     }
-    let (fee, total) = simulate::solana(client, transfer, &landed, &queue, waiting).await?;
+    let (fee, total) = simulate::solana(client, &transfer, &landed, &queue, waiting).await?;
     Ok(Preflight {
         fee,
         total,

@@ -110,7 +110,7 @@ fn bitcoin_credit(tx: &Value, owner: &str) -> Result<u128, String> {
 const TRANSFER: &str = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
 /// Net TRX or TRC-20 credit proved by a solidified transaction and its receipt.
-fn tron_credit(
+pub(super) fn tron_credit(
     tx: &Value,
     info: &Value,
     hash: &str,
@@ -322,6 +322,31 @@ fn check_balance(
     Ok(())
 }
 
+/// A payout cannot be older than its order. Clocks differ a little between
+/// chains, and Bitcoin block times can be more than an hour off.
+fn check_age(network: &str, paid_ms: Option<i64>, ordered_ms: i64) -> Result<(), String> {
+    let minutes = if network == "bitcoin" { 120 } else { 10 };
+    if paid_ms.ok_or("The payout has no block time yet")? < ordered_ms - minutes * 60_000 {
+        return Err("The reported payout is older than this order".into());
+    }
+    Ok(())
+}
+
+/// Whether another order was already verified with this payout.
+fn claimed(operations: &[Operation], id: &str, chain: &str, payout: &str) -> bool {
+    operations
+        .iter()
+        .filter_map(|operation| operation.gum.as_ref())
+        .filter(|gum| gum.id != id)
+        .filter_map(|gum| gum.verified.as_ref())
+        .any(|proof| {
+            ["destinationTx", "refundTx"]
+                .iter()
+                .filter_map(|field| proof[*field].as_str())
+                .any(|known| same(chain, known, payout))
+        })
+}
+
 /// Amount a finalized transaction credited to `owner`, from chain data alone.
 async fn credit(
     client: &reqwest::Client,
@@ -330,6 +355,7 @@ async fn credit(
     owner: &str,
     token: &str,
     minimum: u128,
+    ordered_ms: i64,
 ) -> Result<u128, String> {
     if minimum == 0 {
         return Err("Missing expected payout".into());
@@ -344,6 +370,8 @@ async fn credit(
                     json!([hash,{"encoding":"jsonParsed","commitment":"finalized","maxSupportedTransactionVersion":0}]),
                 )
                 .await?;
+            let paid = proof["blockTime"].as_i64().map(|seconds| seconds * 1000);
+            check_age(network, paid, ordered_ms)?;
             solana_credit(&proof, hash, observation.slot, owner, token)?
         }
         "bitcoin" if token == "native" => {
@@ -354,6 +382,8 @@ async fn credit(
             {
                 return Err("Bitcoin inclusion changed".into());
             }
+            let paid = tx["status"]["block_time"].as_i64();
+            check_age(network, paid.map(|seconds| seconds * 1000), ordered_ms)?;
             bitcoin_credit(&tx, owner)?
         }
         "tron" => {
@@ -366,6 +396,7 @@ async fn credit(
             let body = json!({"value":hash});
             let tx = rpc_post(client, &read("gettransactionbyid"), &body).await?;
             let info = rpc_post(client, &read("gettransactioninfobyid"), &body).await?;
+            check_age(network, info["blockTimeStamp"].as_i64(), ordered_ms)?;
             tron_credit(&tx, &info, hash, owner, token)?
         }
         _ if config.kind == "evm" => {
@@ -374,6 +405,15 @@ async fn credit(
                 let reply = rpc_post_network(client, network, config.rpc_url()?, &body).await?;
                 Ok(json_rpc_result(&reply, method)?.clone())
             };
+            let block = call(
+                "eth_getBlockByHash",
+                json!([observation.block_hash.as_deref(), false]),
+            )
+            .await?;
+            let paid = hex_units(&block["timestamp"])
+                .ok()
+                .and_then(|seconds| i64::try_from(seconds).ok()?.checked_mul(1000));
+            check_age(network, paid, ordered_ms)?;
             if token != "native" {
                 let receipt = call("eth_getTransactionReceipt", json!([hash])).await?;
                 return providers::relay::verify_token_credit(
@@ -585,7 +625,21 @@ pub(super) async fn status(
             json!({"id":id,"status":result["status"],"detail":"No funds were sent.","verified":true})
         }
         Some(outcome @ ("delivered" | "refunded")) => {
-            match settled(client, &snapshot, &funding, &result, outcome == "refunded").await {
+            let operations = {
+                let guard = state.lock().map_err(|_| "Wallet unavailable")?;
+                let wallet = guard.wallet.as_ref().ok_or("Wallet closed")?;
+                wallet.operations.clone()
+            };
+            match settled(
+                client,
+                &operations,
+                &snapshot,
+                &funding,
+                &result,
+                outcome == "refunded",
+            )
+            .await
+            {
                 Ok(proof) => proof,
                 Err(reason) => {
                     result["verification"] = json!(reason);
@@ -607,6 +661,7 @@ pub(super) async fn status(
 /// Checks the source transaction and the payout on their own chains.
 async fn settled(
     client: &reqwest::Client,
+    operations: &[Operation],
     operation: &Operation,
     funding: &Funding,
     result: &Value,
@@ -647,7 +702,14 @@ async fn settled(
     let token = order[side]["token"]
         .as_str()
         .ok_or("Missing payout asset")?;
-    let amount = credit(client, network, payout, owner, token, minimum).await?;
+    let paid_chain = order[side]["chain"].as_str().unwrap_or_default();
+    if claimed(operations, &funding.id, paid_chain, payout) {
+        return Err("Another order already used the reported payout".into());
+    }
+    let ordered = chrono::DateTime::parse_from_rfc3339(&operation.created_at)
+        .map_err(|_| "Invalid order time")?
+        .timestamp_millis();
+    let amount = credit(client, network, payout, owner, token, minimum, ordered).await?;
     let refunded = refund.then(|| {
         json!({
             "amount": amount.to_string(),

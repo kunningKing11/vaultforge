@@ -61,6 +61,15 @@ fn bitcoin_deposits_start_at_the_earliest_address() {
         .map(|u| u.owner.origin.index)
         .collect();
     assert_eq!(used, [0, 1]);
+    // The signer keeps this order instead of sorting by value again.
+    let (selected, ..) =
+        crate::tx::bitcoin::bitcoin_select_coins_with_count(&ordered, 40_000, 1, count).unwrap();
+    assert!(
+        selected
+            .iter()
+            .map(|u| u.owner.origin.index)
+            .eq(used.iter().copied())
+    );
     assert!(inputs.deposit_fee(40_000).unwrap() > inputs.deposit_fee(10_000).unwrap());
     assert!(inputs.deposit_fee(950_000).is_err());
     let sender = |amount| inputs.single_sender(amount).unwrap();

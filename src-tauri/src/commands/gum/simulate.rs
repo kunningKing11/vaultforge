@@ -443,10 +443,13 @@ pub(super) fn tron_request(transfer: &Transfer, call: &EvmCall) -> Result<Value,
 }
 
 /// TRX can only leave through the call's own value, which the plan bounds.
+/// Only the `last` call owes the output.
 pub(super) fn check_tron(
     transfer: &Transfer,
+    call: &EvmCall,
     spenders: &[String],
     result: &Value,
+    last: bool,
 ) -> Result<(), String> {
     if result["result"]["result"] != true || result["transaction"]["ret"][0]["ret"] == "FAILED" {
         return Err("This route fails when simulated. Nothing was signed.".into());
@@ -457,7 +460,32 @@ pub(super) fn check_tron(
         None => &none,
         Some(logs) => logs.as_array().ok_or("Simulated logs are invalid")?,
     };
-    check_logs(transfer, spenders, logs.iter()).map(|_| ())
+    check_logs(transfer, spenders, logs.iter())?;
+    if last && let Some((token, minimum)) = &transfer.output {
+        let logs: Vec<Value> = logs
+            .iter()
+            .map(|log| {
+                let address = bare(log["address"].as_str().unwrap_or_default());
+                json!({"address":address[address.len().saturating_sub(40)..],
+                    "topics":log["topics"],"data":log["data"]})
+            })
+            .collect();
+        // Read the dry run exactly as the landed transaction would be read.
+        let owner = crate::providers::tron::tron_address_to_hex(&transfer.sender)?;
+        let value = u64::try_from(call.value).map_err(|_| "TRX amount is too large")?;
+        let gained = super::settlement::tron_credit(
+            &json!({"txID":"","raw_data":{"contract":[{"type":"TriggerSmartContract",
+                "parameter":{"value":{"owner_address":owner,"call_value":value}}}]}}),
+            &json!({"id":"","log":logs,"internal_transactions":result["internal_transactions"]}),
+            "",
+            &transfer.sender,
+            token.as_deref().unwrap_or("native"),
+        )?;
+        if gained < *minimum {
+            return Err("This route would return less than the reviewed minimum".into());
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
